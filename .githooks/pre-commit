@@ -8,10 +8,20 @@ root="$(git rev-parse --show-toplevel)"
 if git diff --cached --name-only --diff-filter=ACMR | grep -q '^backend/'; then
     echo "pre-commit: running composer lint..."
     cd "$root/backend"
-    composer lint || {
-        echo "pre-commit: composer lint failed. Fix the issues or bypass with --no-verify." >&2
-        exit 1
-    }
+    if command -v php >/dev/null 2>&1 && php -r 'exit(PHP_VERSION_ID >= 80500 && PHP_VERSION_ID < 90000 ? 0 : 1);'; then
+        composer lint
+    else
+        echo "pre-commit: PHP 8.5+ is unavailable on the host; running lint with Docker..."
+        if ! command -v docker >/dev/null 2>&1; then
+            echo "pre-commit: install PHP 8.5+ and Composer, or install and start Docker." >&2
+            exit 1
+        fi
+        docker run --rm --user "$(id -u):$(id -g)" \
+            -e HOME=/tmp \
+            --mount "type=bind,src=$root,dst=/workspace" \
+            -w /workspace/backend composer:2 \
+            sh -ec 'php -r "exit(PHP_VERSION_ID >= 80500 && PHP_VERSION_ID < 90000 ? 0 : 1);" || { echo "pre-commit: Composer image needs PHP 8.5+ (below PHP 9)." >&2; exit 1; }; composer lint'
+    fi
 fi
 
 if git diff --cached --name-only --diff-filter=ACMR | grep -q '^frontend/'; then

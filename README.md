@@ -4,7 +4,7 @@ A modular hotel reservation platform for browsing hotels and rooms, checking ava
 
 ## Stack
 
-- Backend: Symfony 8, PHP 8.4, Doctrine ORM
+- Backend: Symfony 8, PHP 8.5, Doctrine ORM
 - Database: PostgreSQL 18
 - Cache: Redis 7
 - Frontend: Next.js 16, React 19, TypeScript
@@ -24,7 +24,7 @@ suppressed for pushes when an open merge request already exists. On other
 branches and merge requests, backend and frontend lint/test jobs are selected
 by changed paths; both areas are checked on the default branch and tags.
 
-- Backend checks use PHP 8.4. PHPUnit runs against the PostgreSQL 18 service
+- Backend checks use PHP 8.5. PHPUnit runs against the PostgreSQL 18 service
   and the dedicated `hotel_reservations_test` database. A separate Redis service
   runs the atomic cache-version integration test.
 - Frontend lint and tests use Node 22. The frontend Docker image also defaults
@@ -217,6 +217,10 @@ git config core.hooksPath .githooks
 `pre-commit` runs `composer lint` when backend files are staged and
 `npm run lint` + `npm run typecheck` when frontend files are staged; `pre-push` runs
 `composer test` (needs the `hotel_reservations_test` database) and `npm test`.
+Backend commands require PHP 8.5 or later (below PHP 9) and installed Composer
+dependencies. If host PHP is incompatible, `pre-commit` runs backend lint in a
+Composer Docker container; Docker must be running. Other backend commands,
+including the `pre-push` tests, still require a compatible host PHP.
 Bypass with `--no-verify` when necessary.
 
 ## API and Authentication

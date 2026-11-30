@@ -4,9 +4,9 @@
 # Runs behind the `nginx` reverse-proxy service (see docker/nginx/default.conf,
 # docker-compose.yml), which speaks FastCGI to this container on port 9000.
 #
-# Symfony 8 requires PHP 8.4.
+# The backend requires PHP 8.5.
 
-ARG PHP_VERSION=8.4
+ARG PHP_VERSION=8.5
 
 # ---------- Stage 1: composer dependencies ----------
 FROM composer:2 AS composer_deps
@@ -37,7 +37,6 @@ RUN apk add --no-cache \
         intl \
         pdo_pgsql \
         zip \
-        opcache \
     && pecl install redis pcov amqp \
     && docker-php-ext-enable redis pcov amqp \
     && apk del $PHPIZE_DEPS rabbitmq-c-dev

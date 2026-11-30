@@ -17,13 +17,24 @@ const hotel = { id: 3, name: 'Northline House' } as Hotel;
 const roomType = { id: 2, name: 'Deluxe King', maxOccupancy: 4 } as RoomType;
 const available = { canBook: true, nights: 3, totalPrice: 48195, minAvailableRooms: 6 } as Availability;
 
+function dateAfter(days: number): string {
+  const date = new Date();
+  date.setDate(date.getDate() + days);
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${date.getFullYear()}-${month}-${day}`;
+}
+
+const startDate = dateAfter(7);
+const endDate = dateAfter(10);
+
 function reservation(status: string, id = 'res-1'): Reservation {
   return { reservationId: id, status } as Reservation;
 }
 
 function renderForm(props: Partial<React.ComponentProps<typeof BookingForm>> = {}) {
   return render(
-    <BookingForm hotel={hotel} roomType={roomType} isSignedIn initialStartDate="2026-12-01" initialEndDate="2026-12-04" initialRoomCount={1} initialAvailability={available} {...props} />,
+    <BookingForm hotel={hotel} roomType={roomType} isSignedIn initialStartDate={startDate} initialEndDate={endDate} initialRoomCount={1} initialAvailability={available} {...props} />,
   );
 }
 
@@ -40,7 +51,7 @@ describe('BookingForm', () => {
     expect(book()).toBeEnabled();
     expect(screen.getByText('$481.95')).toBeInTheDocument();
     expect(screen.getByText(/Northline House · Deluxe King/)).toBeInTheDocument();
-    expect(screen.getByText(/2026-12-01 → 2026-12-04 · 3 nights · 1 room$/)).toBeInTheDocument();
+    expect(screen.getByText(new RegExp(`${startDate} → ${endDate} · 3 nights · 1 room$`))).toBeInTheDocument();
   });
 
   it('allows today as the earliest check-in', () => {
@@ -57,7 +68,7 @@ describe('BookingForm', () => {
 
     expect(await screen.findByText('Reservation confirmed. Payment is pending.')).toBeInTheDocument();
     const [input] = api.createReservation.mock.calls[0];
-    expect(input).toMatchObject({ hotelID: 3, roomTypeID: 2, startDate: '2026-12-01', endDate: '2026-12-04', roomCount: 1 });
+    expect(input).toMatchObject({ hotelID: 3, roomTypeID: 2, startDate, endDate, roomCount: 1 });
     expect(input.reservationID).toMatch(/^[0-9a-f-]{36}$/);
     expect(screen.getByRole('link', { name: 'View my reservations' })).toHaveAttribute('href', '/reservations');
   });
@@ -114,7 +125,8 @@ describe('BookingForm', () => {
 
     const end = screen.getByLabelText(/Check-out/);
     await userEvent.clear(end);
-    await userEvent.type(end, '2026-12-05');
+    const changedEndDate = dateAfter(11);
+    await userEvent.type(end, changedEndDate);
     expect(screen.queryByRole('button', { name: 'Book this stay' })).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Check availability' }));
     await userEvent.click(await screen.findByRole('button', { name: 'Book this stay' }));
@@ -135,7 +147,7 @@ describe('BookingForm', () => {
     await userEvent.clear(rooms);
     await userEvent.type(rooms, '3');
     await userEvent.click(screen.getByRole('button', { name: 'Check availability' }));
-    expect(api.availability).toHaveBeenCalledWith(3, 2, '2026-12-01', '2026-12-04', 3);
+    expect(api.availability).toHaveBeenCalledWith(3, 2, startDate, endDate, 3);
 
     await userEvent.click(await screen.findByRole('button', { name: 'Book this stay' }));
     await screen.findByText('Reservation confirmed. Payment is pending.');
@@ -156,7 +168,7 @@ describe('BookingForm', () => {
 
     expect(await screen.findByText(/session has expired/)).toBeInTheDocument();
     expect(screen.getByRole('dialog')).toHaveAttribute('open');
-    expect(screen.getByLabelText(/Check-in/)).toHaveValue('2026-12-01');
+    expect(screen.getByLabelText(/Check-in/)).toHaveValue(startDate);
   });
 
   it.each([

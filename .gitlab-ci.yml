@@ -27,10 +27,10 @@ default:
 
 # ============================== templates ==============================
 
-# PHP 8.4 with the extensions the app needs (composer:2 ships neither
+# PHP 8.5 with the extensions the app needs (composer:2 ships neither
 # pdo_pgsql nor redis, and its PHP version drifts).
 .php:
-  image: php:8.4-cli-alpine
+  image: php:8.5-cli-alpine
   variables:
     COMPOSER_ALLOW_SUPERUSER: "1"
     COMPOSER_CACHE_DIR: "$CI_PROJECT_DIR/.composer-cache"

@@ -10,12 +10,12 @@ A multi-hotel chain reservation platform: customers browse hotels/rooms, book ro
 
 | Layer | Tech |
 |---|---|
-| Backend API | Symfony 8+ (PHP) |
+| Backend API | Symfony 8+ (PHP `^8.5`) |
 | Database | PostgreSQL 18+ |
 | Cache / inventory fast-path | Redis |
 | Frontend | Next.js 16 |
 | Report worker | Go, RabbitMQ |
-| Deployment | Docker + `.gitlab-ci.yml` |
+| Deployment | Docker + GitLab CI and GitHub Actions |
 
 ## Services (logical, may start as modules in one Symfony app — see `docs/IMPLEMENTATION_PLAN.md` Phase 0 for the monolith-first decision)
 
@@ -59,6 +59,9 @@ A multi-hotel chain reservation platform: customers browse hotels/rooms, book ro
 
 ## Verified commands
 
+- Backend commands require PHP `^8.5` (8.5+ and below 9); check `php -v` in
+  the actual execution environment before running Composer, hooks, or tests.
+  An older host PHP cannot run the upgraded `vendor/` even if Docker uses 8.5.
 - Backend setup: from `backend/`, run `composer install`, generate JWT keys with
   `php bin/console lexik:jwt:generate-keypair`, then run migrations with
   `php bin/console doctrine:migrations:migrate`.
@@ -67,7 +70,12 @@ A multi-hotel chain reservation platform: customers browse hotels/rooms, book ro
 - Backend tests: from `backend/`, run `composer test` or `vendor/bin/phpunit`.
   Coverage: `composer test:coverage` (needs `pcov`, installed in `Dockerfile.backend`; run it in the
   container with the `*_test` DB command below). Frontend coverage: `npm run test:coverage`.
-- Backend lint and static analysis: from `backend/`, run `composer lint`.
+- Backend lint and static analysis: from `backend/`, run `composer lint` with
+  compatible PHP. If PHPStan exhausts its default memory limit, run the CI
+  equivalents: `vendor/bin/php-cs-fixer fix --dry-run --diff` and
+  `vendor/bin/phpstan analyse --no-progress --memory-limit=1G`.
+  The pre-commit hook uses a Composer Docker image for backend lint when host
+  PHP is incompatible; pre-push still runs backend tests on the host.
 - OpenAPI: from `backend/`, run `composer openapi:dump` to regenerate the root
   snapshot and `composer openapi:check` to verify it. From `frontend/`, run
   `npm run gen:api` and `npm run check:api` for generated TypeScript types.
@@ -77,11 +85,23 @@ A multi-hotel chain reservation platform: customers browse hotels/rooms, book ro
 - Full local stack: from `docker/`, run `docker compose up`.
 - Frontend checks, from `frontend/`: `npm run lint`, `npm run typecheck`, and
   `npm test` (Vitest + React Testing Library, tests in `frontend/tests/`; `npm run test:watch` for watch
-  mode). CI runs `npm ci`, `npm test` in `.gitlab-ci.yml`.
+  mode). GitLab CI and GitHub Actions run `npm ci` and `npm test`.
+
+## Local Test Environment
+
+- Backend cache and logs live in `backend/var/`. Container commands may leave files owned by UID 82,
+  preventing host-run tests from writing there.
+- Backend integration tests use PostgreSQL `hotel_reservations_test`. Apply migrations to it
+  independently; its migration history is separate from runtime app data.
 
 Backend integration tests must run against a `*_test` database (they truncate tables).
-In Docker, run from `docker/`: `docker compose exec -T -u root -e DATABASE_URL='postgresql://hotel:hotel@postgres:5432/hotel_reservations_test?serverVersion=18&charset=utf8' -e APP_ENV=test backend sh -c 'cd /app && php bin/console doctrine:migrations:migrate -n; vendor/bin/phpunit; chown -R $(stat -c %u:%g /app/src) /app/var'`
+In Docker, run from `docker/`: `docker compose exec -T -u root -e DATABASE_URL='postgresql://hotel:hotel@postgres:5432/hotel_reservations_test?serverVersion=18&charset=utf8' -e APP_ENV=test backend sh -c 'cd /app && php bin/console doctrine:migrations:migrate -n && vendor/bin/phpunit; status=$?; chown -R $(stat -c %u:%g /app/src) /app/var || exit $?; exit "$status"'`
 (backend is mounted at `/app`; the `chown` keeps host-side `composer test`/lint working).
+Tests requiring JWT signing need test keys matching `JWT_PASSPHRASE`; use
+isolated test keys rather than replacing existing local keys. Set
+`TEST_REDIS_URL` to an isolated Redis instance to exercise Redis integration.
+The backend image excludes tests and the local `.env`, so standalone image tests
+need the test sources, test environment variables, and test autoloading supplied.
 
 For local backend prerequisites and API notes, read [README.md](README.md).
 For the data model, API contract, concurrency design, and testing priorities, read
@@ -100,6 +120,11 @@ For the data model, API contract, concurrency design, and testing priorities, re
   `backend/src/Domain/{Hotel,Reservation,Rate,Payment,User}`.
 - Ask before adding a dependency to `backend/composer.json` or the future frontend
   `package.json`.
+- For PHP upgrades, align Composer's requirement and lock metadata, Docker,
+  CI, and docs; build the image and verify all required extensions and Composer
+  platform requirements on the actual runtime. Check whether extensions are
+  already built in before installing them: the PHP 8.5 FPM image supplies
+  OPcache, and reinstalling it caused a build failure.
 
 ## When working in this repo, Claude should
 
