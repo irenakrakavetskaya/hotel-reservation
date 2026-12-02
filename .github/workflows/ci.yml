@@ -129,9 +129,20 @@ jobs:
           cache-dependency-path: report-worker/go.sum
       - run: go test ./...
 
+  test-recovery:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: python3 docker/staging/test_archive_validation.py
+      - run: python3 docker/staging/test_recovery_metadata.py
+      - run: python3 docker/staging/test_backup_failures.py
+      - run: bash docker/staging/test-backup-age.sh
+      - run: bash docker/staging/test-proxy-verification.sh
+      - run: bash .github/tests/validate-release.sh
+
   build:
     if: github.event_name == 'push' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/'))
-    needs: [test-backend, test-frontend, test-report-worker]
+    needs: [test-backend, test-frontend, test-report-worker, test-recovery]
     runs-on: ubuntu-latest
     concurrency:
       group: ghcr-publish-${{ github.ref }}
@@ -139,6 +150,9 @@ jobs:
     permissions:
       contents: read
       packages: write
+      id-token: write
+      attestations: write
+      artifact-metadata: write
     env:
       NEXT_PUBLIC_API_URL: ${{ vars.NEXT_PUBLIC_API_URL || '/v1' }}
     steps:
@@ -216,6 +230,56 @@ jobs:
             --arg frontend "$REGISTRY/frontend@$FRONTEND_DIGEST" \
             --arg worker "$REGISTRY/report-worker@$WORKER_DIGEST" \
             '{commit: $commit, images: {backend: $backend, frontend: $frontend, report_worker: $worker}}' > release-images.json
+      - name: Verify staging proxy build context
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          git diff --exit-code
+          git diff --cached --exit-code
+      - name: Build staging proxy
+        id: staging-proxy
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: docker/staging/Dockerfile.proxy
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.image.outputs.registry }}/staging-proxy:commit-${{ github.sha }}
+          build-args: |
+            BACKEND_IMAGE=${{ steps.image.outputs.registry }}/backend@${{ steps.backend.outputs.digest }}
+      - name: Record staging proxy inputs
+        env:
+          REGISTRY: ${{ steps.image.outputs.registry }}
+          BACKEND_DIGEST: ${{ steps.backend.outputs.digest }}
+          PROXY_DIGEST: ${{ steps.staging-proxy.outputs.digest }}
+        run: |
+          set -euo pipefail
+          [[ "$BACKEND_DIGEST" =~ ^sha256:[a-f0-9]{64}$ && "$PROXY_DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
+          jq -n \
+            --arg commit "$GITHUB_SHA" \
+            --arg backend "$REGISTRY/backend@$BACKEND_DIGEST" \
+            --arg proxy "$REGISTRY/staging-proxy@$PROXY_DIGEST" \
+            --arg nginx 'nginx:1.27-alpine@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10' \
+            --arg dockerfile "$(sha256sum docker/staging/Dockerfile.proxy | cut -d' ' -f1)" \
+            --arg ignore "$(sha256sum docker/staging/Dockerfile.proxy.dockerignore | cut -d' ' -f1)" \
+            --arg nginx_config "$(sha256sum docker/staging/nginx.conf | cut -d' ' -f1)" \
+            --arg routes "$(sha256sum docker/staging/routes.conf | cut -d' ' -f1)" \
+            '{format:1, source_commit:$commit, context_commit:$commit, backend_image:$backend,
+              proxy_image:$proxy, nginx_image:$nginx, platform:"linux/amd64",
+              build_args:{BACKEND_IMAGE:$backend, NGINX_IMAGE:$nginx},
+              sha256:{dockerfile:$dockerfile, dockerignore:$ignore, nginx_config:$nginx_config, routes:$routes}}' > staging-proxy.json
+      - name: Attest staging proxy build inputs
+        uses: actions/attest@v4
+        with:
+          subject-name: ${{ steps.image.outputs.registry }}/staging-proxy
+          subject-digest: ${{ steps.staging-proxy.outputs.digest }}
+          predicate-type: https://hotel-reservation.example/staging-proxy/v1
+          predicate-path: staging-proxy.json
+      - uses: actions/upload-artifact@v6
+        with:
+          name: staging-proxy-${{ github.run_id }}-${{ github.run_attempt }}
+          path: staging-proxy.json
+          if-no-files-found: error
       - name: Check default-branch tip
         if: github.ref == 'refs/heads/master'
         id: default-tip

@@ -31,11 +31,16 @@ services:
     command: ["php-fpm", "-d", "opcache.validate_timestamps=1"]
     environment:
       APP_ENV: dev
+      APP_DEBUG: "1"
       APP_SECRET: ${APP_SECRET:-changeme}
       JWT_PASSPHRASE: ${JWT_PASSPHRASE:-}
-      DATABASE_URL: postgresql://${POSTGRES_USER:-hotel}:${POSTGRES_PASSWORD:-hotel}@postgres:5432/${POSTGRES_DB:-hotel_reservations}?serverVersion=18&charset=utf8
+      APP_DB_USER: ${POSTGRES_USER:-hotel}
+      APP_DB_PASSWORD: ${POSTGRES_PASSWORD:-hotel}
+      APP_DB_NAME: ${POSTGRES_DB:-hotel_reservations}
       REDIS_URL: redis://redis:6379
-      MESSENGER_REPORT_TRANSPORT_DSN: amqp://${RABBITMQ_USER:-hotel_app}:${RABBITMQ_PASSWORD:-hotel-dev}@rabbitmq:5672/%2f
+      APP_AMQP_USER: ${RABBITMQ_USER:-hotel_app}
+      APP_AMQP_PASSWORD: ${RABBITMQ_PASSWORD:-hotel-dev}
+      APP_AMQP_VHOST: /
       REPORTS_DIR: /app/var/reports
       CENTRIFUGO_URL: http://centrifugo:8000
       CENTRIFUGO_API_KEY: ${CENTRIFUGO_API_KEY:-local-development-api-key}
@@ -84,9 +89,12 @@ services:
         chown -R www-data:www-data /app/var/cache /app/var/log
     environment:
       APP_ENV: dev
+      APP_DEBUG: "1"
       APP_SECRET: ${APP_SECRET:-changeme}
       COMPOSER_ALLOW_SUPERUSER: "1"
-      DATABASE_URL: postgresql://${POSTGRES_USER:-hotel}:${POSTGRES_PASSWORD:-hotel}@postgres:5432/${POSTGRES_DB:-hotel_reservations}?serverVersion=18&charset=utf8
+      APP_DB_USER: ${POSTGRES_USER:-hotel}
+      APP_DB_PASSWORD: ${POSTGRES_PASSWORD:-hotel}
+      APP_DB_NAME: ${POSTGRES_DB:-hotel_reservations}
       POSTGRES_USER: ${POSTGRES_USER:-hotel}
       PGPASSWORD: ${POSTGRES_PASSWORD:-hotel}
       POSTGRES_DB: ${POSTGRES_DB:-hotel_reservations}
@@ -109,11 +117,16 @@ services:
     restart: unless-stopped
     environment:
       APP_ENV: dev
+      APP_DEBUG: "1"
       APP_SECRET: ${APP_SECRET:-changeme}
       JWT_PASSPHRASE: ${JWT_PASSPHRASE:-}
-      DATABASE_URL: postgresql://${POSTGRES_USER:-hotel}:${POSTGRES_PASSWORD:-hotel}@postgres:5432/${POSTGRES_DB:-hotel_reservations}?serverVersion=18&charset=utf8
+      APP_DB_USER: ${POSTGRES_USER:-hotel}
+      APP_DB_PASSWORD: ${POSTGRES_PASSWORD:-hotel}
+      APP_DB_NAME: ${POSTGRES_DB:-hotel_reservations}
       REDIS_URL: redis://redis:6379
-      MESSENGER_REPORT_TRANSPORT_DSN: amqp://${RABBITMQ_USER:-hotel_app}:${RABBITMQ_PASSWORD:-hotel-dev}@rabbitmq:5672/%2f
+      APP_AMQP_USER: ${RABBITMQ_USER:-hotel_app}
+      APP_AMQP_PASSWORD: ${RABBITMQ_PASSWORD:-hotel-dev}
+      APP_AMQP_VHOST: /
       CENTRIFUGO_URL: http://centrifugo:8000
       CENTRIFUGO_API_KEY: ${CENTRIFUGO_API_KEY:-local-development-api-key}
       CENTRIFUGO_TOKEN_SECRET: ${CENTRIFUGO_TOKEN_SECRET:-local-development-token-secret-not-for-production}
@@ -131,10 +144,15 @@ services:
     restart: unless-stopped
     environment:
       APP_ENV: dev
+      APP_DEBUG: "1"
       APP_SECRET: ${APP_SECRET:-changeme}
       JWT_PASSPHRASE: ${JWT_PASSPHRASE:-}
-      DATABASE_URL: postgresql://${POSTGRES_USER:-hotel}:${POSTGRES_PASSWORD:-hotel}@postgres:5432/${POSTGRES_DB:-hotel_reservations}?serverVersion=18&charset=utf8
-      MESSENGER_REPORT_TRANSPORT_DSN: amqp://${RABBITMQ_USER:-hotel_app}:${RABBITMQ_PASSWORD:-hotel-dev}@rabbitmq:5672/%2f
+      APP_DB_USER: ${POSTGRES_USER:-hotel}
+      APP_DB_PASSWORD: ${POSTGRES_PASSWORD:-hotel}
+      APP_DB_NAME: ${POSTGRES_DB:-hotel_reservations}
+      APP_AMQP_USER: ${RABBITMQ_USER:-hotel_app}
+      APP_AMQP_PASSWORD: ${RABBITMQ_PASSWORD:-hotel-dev}
+      APP_AMQP_VHOST: /
       CENTRIFUGO_URL: http://centrifugo:8000
       CENTRIFUGO_API_KEY: ${CENTRIFUGO_API_KEY:-local-development-api-key}
       CENTRIFUGO_TOKEN_SECRET: ${CENTRIFUGO_TOKEN_SECRET:-local-development-token-secret-not-for-production}
@@ -154,7 +172,9 @@ services:
       dockerfile: Dockerfile
     restart: unless-stopped
     environment:
-      AMQP_URL: amqp://${RABBITMQ_USER:-hotel_app}:${RABBITMQ_PASSWORD:-hotel-dev}@rabbitmq:5672/
+      APP_AMQP_USER: ${RABBITMQ_USER:-hotel_app}
+      APP_AMQP_PASSWORD: ${RABBITMQ_PASSWORD:-hotel-dev}
+      APP_AMQP_VHOST: /
       DB_HOST: postgres
       DB_PORT: 5432
       DB_NAME: ${POSTGRES_DB:-hotel_reservations}

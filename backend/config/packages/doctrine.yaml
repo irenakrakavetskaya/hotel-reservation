@@ -1,6 +1,6 @@
 doctrine:
     dbal:
-        url: '%env(resolve:DATABASE_URL)%'
+        url: '%env(DATABASE_URL)%'
         # Registers Symfony's Uuid as a native Doctrine DBAL type, mapped to
         # Postgres' `uuid` column type. Required for the Reservation entity's
         # `id` property (Symfony\Component\Uid\Uuid) to hydrate/persist

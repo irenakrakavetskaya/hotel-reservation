@@ -2,12 +2,17 @@ name: ${STAGING_PROJECT:?Set a unique staging project name}
 
 x-backend-environment: &backend-environment
   APP_ENV: prod
+  APP_DEBUG: "0"
   APP_SECRET: ${STAGING_APP_SECRET:?Set a staging app secret}
   DEFAULT_URI: https://localhost:${STAGING_HTTPS_PORT:?Set a free staging HTTPS port}
-  DATABASE_URL: postgresql://${STAGING_DB_USER:?Set a staging database user}:${STAGING_DB_PASSWORD:?Set a staging database password}@postgres:5432/${STAGING_DB_NAME:?Set a staging database name}?serverVersion=18&charset=utf8
+  APP_DB_USER: ${STAGING_DB_USER:?Set a staging database user}
+  APP_DB_PASSWORD: ${STAGING_DB_PASSWORD:?Set a staging database password}
+  APP_DB_NAME: ${STAGING_DB_NAME:?Set a staging database name}
   REDIS_URL: redis://redis:6379
   JWT_PASSPHRASE: ${STAGING_JWT_PASSPHRASE:?Set a staging JWT passphrase}
-  MESSENGER_REPORT_TRANSPORT_DSN: amqp://${STAGING_AMQP_USER:?Set a staging AMQP user}:${STAGING_AMQP_PASSWORD:?Set a staging AMQP password}@rabbitmq:5672/%2f
+  APP_AMQP_USER: ${STAGING_AMQP_USER:?Set a staging AMQP user}
+  APP_AMQP_PASSWORD: ${STAGING_AMQP_PASSWORD:?Set a staging AMQP password}
+  APP_AMQP_VHOST: /
   REPORTS_DIR: /app/var/reports
   CENTRIFUGO_URL: http://centrifugo:8000
   CENTRIFUGO_API_KEY: ${STAGING_CENTRIFUGO_API_KEY:?Set a staging Centrifugo API key}
@@ -24,11 +29,6 @@ x-backend: &backend
 services:
   proxy:
     image: ${STAGING_PROXY_IMAGE:?Set the staging proxy image}
-    build:
-      context: ../..
-      dockerfile: docker/staging/Dockerfile.proxy
-      args:
-        BACKEND_IMAGE: ${STAGING_BACKEND_IMAGE:?Set the staging backend image}
     ports:
       - "127.0.0.1:${STAGING_HTTPS_PORT:?Set a free staging HTTPS port}:443"
     volumes:
@@ -109,7 +109,9 @@ services:
     image: ${STAGING_WORKER_IMAGE:?Set the staging report worker image}
     restart: unless-stopped
     environment:
-      AMQP_URL: amqp://${STAGING_AMQP_USER:?Set a staging AMQP user}:${STAGING_AMQP_PASSWORD:?Set a staging AMQP password}@rabbitmq:5672/
+      APP_AMQP_USER: ${STAGING_AMQP_USER:?Set a staging AMQP user}
+      APP_AMQP_PASSWORD: ${STAGING_AMQP_PASSWORD:?Set a staging AMQP password}
+      APP_AMQP_VHOST: /
       DB_HOST: postgres
       DB_PORT: 5432
       DB_NAME: ${STAGING_DB_NAME:?Set a staging database name}

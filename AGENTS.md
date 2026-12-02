@@ -95,7 +95,7 @@ A multi-hotel chain reservation platform: customers browse hotels/rooms, book ro
   independently; its migration history is separate from runtime app data.
 
 Backend integration tests must run against a `*_test` database (they truncate tables).
-In Docker, run from `docker/`: `docker compose exec -T -u root -e DATABASE_URL='postgresql://hotel:hotel@postgres:5432/hotel_reservations_test?serverVersion=18&charset=utf8' -e APP_ENV=test backend sh -c 'cd /app && php bin/console doctrine:migrations:migrate -n && vendor/bin/phpunit; status=$?; chown -R $(stat -c %u:%g /app/src) /app/var || exit $?; exit "$status"'`
+In Docker, run from `docker/`: `docker compose exec -T -u root -e DATABASE_URL='postgresql://hotel:hotel@postgres:5432/hotel_reservations_test?serverVersion=18&charset=utf8' -e APP_ENV=test backend sh -c 'unset APP_DB_USER APP_DB_PASSWORD APP_DB_NAME; cd /app && php bin/console doctrine:migrations:migrate -n && vendor/bin/phpunit; status=$?; chown -R $(stat -c %u:%g /app/src) /app/var || exit $?; exit "$status"'`
 (backend is mounted at `/app`; the `chown` keeps host-side `composer test`/lint working).
 Tests requiring JWT signing need test keys matching `JWT_PASSPHRASE`; use
 isolated test keys rather than replacing existing local keys. Set

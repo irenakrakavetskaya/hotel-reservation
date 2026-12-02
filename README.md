@@ -214,6 +214,15 @@ dependent services from starting. Existing running services are not stopped
 while migrations run, so deployments must use migrations compatible with the
 currently running application.
 
+Local Compose explicitly uses `APP_ENV=dev` and `APP_DEBUG=1`; the backend
+image defaults to production with debugging off. Local database and RabbitMQ
+credentials are passed as raw components and encoded when connection URLs
+are constructed. Rebuild the backend and report-worker images after updating
+this configuration. Empty credentials are not supported. Direct image users
+may continue to provide full URLs, but must not supply both a URL and its raw
+components. `DATABASE_URL` must be a complete URL, not a string containing
+Symfony `%parameter%` placeholders.
+
 The application is available at:
 
 - Frontend: http://localhost:8090/

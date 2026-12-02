@@ -42,6 +42,8 @@ RUN apk add --no-cache \
     && apk del $PHPIZE_DEPS rabbitmq-c-dev
 
 COPY --from=composer_deps /usr/bin/composer /usr/bin/composer
+COPY --chmod=755 bin/compose-entrypoint.sh /usr/local/bin/compose-entrypoint
+COPY bin/compose-dsn.php /usr/local/bin/compose-dsn.php
 
 # Production opcache/php.ini settings.
 RUN { \
@@ -59,7 +61,7 @@ WORKDIR /app
 COPY --from=composer_deps --chown=www-data:www-data /app/vendor ./vendor
 COPY . .
 
-RUN printf 'APP_ENV=dev\nAPP_DEBUG=0\n' > .env
+RUN printf 'APP_ENV=prod\nAPP_DEBUG=0\n' > .env
 
 # Generate the autoloader now that app code is present; composer install in
 # stage 1 skipped this because vendor/ was populated before src/ existed.
@@ -72,7 +74,9 @@ RUN mkdir -p var/cache var/log \
 
 USER www-data
 
-ENV APP_ENV=dev
+ENV APP_ENV=prod
+ENV APP_DEBUG=0
 EXPOSE 9000
 
+ENTRYPOINT ["compose-entrypoint"]
 CMD ["php-fpm"]

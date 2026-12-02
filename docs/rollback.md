@@ -102,6 +102,13 @@ The approved backup and recovery design must cover:
   work. Specify how their recovery points relate to the database snapshot and
   how to handle missing, duplicate or replayed jobs and results. A database
   dump alone is not a consistent snapshot of these systems.
+- Redis persistence and scheduler state, including a verified post-quiescence
+  snapshot or an explicit reconstruction and reconciliation procedure. Local
+  staging format 2 captures a checked RDB snapshot; a successful archive still
+  does not establish that scheduler state is safely restorable.
+- Separately protected JWT keys and passphrase, TLS keys and certificates,
+  application and service credentials, configuration versions and compatible
+  immutable image references, associated with each recovery point.
 - Encryption, restricted backup access, off-host copies, integrity checking,
   retention and monitoring. Do not delete backups automatically without an
   approved retention policy and confirmation that recoverable copies remain.

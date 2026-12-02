@@ -1,0 +1,7 @@
+**
+!docker/
+!docker/staging/
+!docker/staging/Dockerfile.proxy
+!docker/staging/Dockerfile.proxy.dockerignore
+!docker/staging/nginx.conf
+!docker/staging/routes.conf

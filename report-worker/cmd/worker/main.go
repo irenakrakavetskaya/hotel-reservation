@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"strconv"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/irenakrakavetskaya/hotel-report-worker/internal/worker"
 	"github.com/jackc/pgx/v5"
@@ -32,7 +34,7 @@ func main() {
 }
 
 func run(logger *slog.Logger) error {
-	amqpURL, err := requiredEnv("AMQP_URL")
+	amqpURL, err := amqpConfig()
 	if err != nil {
 		return err
 	}
@@ -117,6 +119,42 @@ func run(logger *slog.Logger) error {
 	}
 
 	return nil
+}
+
+func amqpConfig() (string, error) {
+	rawNames := []string{"APP_AMQP_USER", "APP_AMQP_PASSWORD", "APP_AMQP_VHOST"}
+	hasRaw := false
+	for _, name := range rawNames {
+		if _, ok := os.LookupEnv(name); ok {
+			hasRaw = true
+		}
+	}
+	if !hasRaw {
+		return requiredEnv("AMQP_URL")
+	}
+	if _, ok := os.LookupEnv("AMQP_URL"); ok {
+		return "", errors.New("AMQP_URL and raw AMQP components cannot both be supplied")
+	}
+	values := make([]string, len(rawNames))
+	for i, name := range rawNames {
+		value, err := requiredEnv(name)
+		if err != nil {
+			return "", err
+		}
+		if !utf8.ValidString(value) {
+			return "", fmt.Errorf("%s must be valid UTF-8", name)
+		}
+		values[i] = value
+	}
+	if values[2] != "/" {
+		return "", errors.New("APP_AMQP_VHOST must be /")
+	}
+	return (&url.URL{
+		Scheme: "amqp",
+		Host:   "rabbitmq:5672",
+		User:   url.UserPassword(values[0], values[1]),
+		Path:   "/",
+	}).String(), nil
 }
 
 // Build the PostgreSQL connection settings from environment variables

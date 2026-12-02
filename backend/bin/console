@@ -4,6 +4,31 @@
 use App\Kernel;
 use Symfony\Bundle\FrameworkBundle\Console\Application;
 
+require_once __DIR__.'/compose-dsn.php';
+
+foreach ([
+    'database' => ['DATABASE_URL', ['APP_DB_USER', 'APP_DB_PASSWORD', 'APP_DB_NAME']],
+    'amqp' => ['MESSENGER_REPORT_TRANSPORT_DSN', ['APP_AMQP_USER', 'APP_AMQP_PASSWORD', 'APP_AMQP_VHOST']],
+] as $type => [$name, $components]) {
+    foreach ($components as $component) {
+        if (false !== getenv($component)) {
+            try {
+                $value = composeDsn($type);
+                putenv($name.'='.$value);
+                $_ENV[$name] = $_SERVER[$name] = $value;
+                foreach ($components as $rawComponent) {
+                    putenv($rawComponent);
+                    unset($_ENV[$rawComponent], $_SERVER[$rawComponent]);
+                }
+            } catch (RuntimeException $exception) {
+                fwrite(STDERR, $exception->getMessage()."\n");
+                exit(1);
+            }
+            break;
+        }
+    }
+}
+
 require_once dirname(__DIR__).'/vendor/autoload_runtime.php';
 
 return static function (array $context): Application {
