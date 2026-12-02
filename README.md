@@ -11,7 +11,7 @@ A modular hotel reservation platform for browsing hotels and rooms, checking ava
 - Proxy: Nginx
 - Reports: RabbitMQ and a Go PDF worker
 - Report notifications: Centrifugo WebSockets
-- Deployment: Docker Compose and GitLab CI
+- Deployment: Docker Compose, GitLab CI and GitHub Actions
 
 The backend is organized as a Symfony modular monolith. Domain code lives under
 `backend/src/Domain/{Hotel,Reservation,Rate,Payment,User,Report}`.
@@ -45,6 +45,144 @@ must provide the runtime settings listed in `.gitlab-ci.yml`, pull the
 commit/tag-specific images, and define database migration, health-check, and
 rollback procedures. Keep production manual-gated until a rollback approach
 has been agreed.
+
+## GitHub Actions
+
+The GitHub Actions CI workflow runs backend, frontend and Go worker checks on
+pull requests, branch pushes and tags. On successful `master` and tag builds,
+it publishes backend, frontend and report-worker images to GHCR. Default-branch
+images have `commit-<full SHA>` tags; the current branch tip also receives
+`latest`. Tag builds use
+`release-<Git tag>` and do not update `latest`. Invalid or overlong Git tags
+fail the build rather than being silently rewritten.
+Publishing is serialized per ref without canceling an active build; GitHub
+may replace an older pending build for that same ref.
+
+Each successful build uploads a `release-images-<run ID>-<attempt>` artifact
+containing the tested commit and immutable image digests. Configure the
+repository's GitHub Actions and GHCR package permissions before publishing.
+`NEXT_PUBLIC_API_URL` is an optional repository variable, defaulting to `/v1`;
+the build sets `AUTH_COOKIE_SECURE=true`.
+
+The reusable deployment workflow is not called by CI. Its separate `staging`
+and `production` jobs deliberately fail without contacting a host. Their
+shared concurrency group prevents simultaneous deployments; GitHub may replace
+an older pending run.
+
+To validate a release without deploying:
+
+1. Make sure [the manual validation workflow](./.github/workflows/validate-release.yml)
+   exists on the default branch. Find a completed successful **CI** push run
+   for the release and download its `release-images-<run ID>-<attempt>` artifact.
+2. In GitHub Actions, choose **Validate release** and **Run workflow**. For
+   `release` mode, select a branch or tag resolving to the artifact's commit
+   and containing the validation workflows and script. Enter the environment,
+   CI run ID, commit, and the three image references from `release-images.json`.
+   To validate an older release, select `master`, choose `rollback` and provide
+   a single-line reason of 10–500 characters. The target must be an older
+   ancestor of the current `master` tip and have its own successful CI push
+   run and matching, unexpired artifact. Do not put secrets in the reason.
+3. Check the validation result. It checks the selected ref, repository-specific
+   image names and digests, the CI run and its current-attempt manifest.
+   The manual caller always skips both deployment jobs and accesses no
+   deployment secrets or host. Invalid or unavailable artifacts fail validation.
+   Rollback attempts record the actor, reason, target and result in the run
+   summary. This audit is subject to GitHub Actions retention.
+
+This is not a deployment or cryptographic attestation. A successful CI run and
+manifest do not establish that an arbitrary tag points to a trusted commit;
+tag ancestry or equivalent protection is still required before deployment.
+The workflow does not verify GitHub environment protections, verify image
+pullability, prove that the target was previously deployed, or prevent stale
+deployments. Rollback validation is not rollback approval or deployment.
+
+Run the local validation checks with `bash .github/tests/validate-release.sh`
+(requires Bash and `jq`).
+
+For the isolated local staging backup and recovery drill, see
+[staging-recovery.md](./docs/staging-recovery.md). It does not enable
+production deployment or provide off-host backups.
+
+### Setting up GitHub deployment
+
+These are **future setup and implementation steps**, not commands that can be
+run against the current placeholder. Do not remove its failing steps or connect
+it to CI until the deployment procedure and safeguards have been reviewed.
+
+1. **Prepare the targets.** Provision separate staging and production
+   credentials, databases, volumes, networks, Compose project names and
+   deployment paths, even if they share a VM. Install Docker Compose and set
+   up a separately reviewed production configuration: TLS reverse proxy,
+   backend, frontend, scheduler, report-results consumer, report worker,
+   PostgreSQL, Redis, RabbitMQ and Centrifugo. Do not use the development
+   `docker/docker-compose.yml` unchanged. Keep database, broker, Redis and
+   Centrifugo API ports private; configure HTTPS, WebSocket routing and
+   matching backend public assets. The worker currently disables PostgreSQL
+   TLS, so use a trusted private network or first change and review its
+   transport security.
+2. **Provision runtime configuration and recovery.** Supply
+   `APP_ENV=prod`, `APP_SECRET`, `DATABASE_URL`, `REDIS_URL`,
+   `JWT_PASSPHRASE` and mounted JWT keys, `MESSENGER_REPORT_TRANSPORT_DSN`,
+   `REPORTS_DIR`, `CENTRIFUGO_URL`, `CENTRIFUGO_API_KEY`,
+   `CENTRIFUGO_TOKEN_SECRET` and `CENTRIFUGO_ALLOWED_ORIGINS`. Configure the
+   worker's AMQP and database settings and the frontend's `API_SERVER_URL`,
+   `NEXT_PUBLIC_API_URL` and `AUTH_COOKIE_SECURE=true`; keep the frontend
+   runtime and build-time API URLs consistent. Use unique secrets, not
+   development defaults. Provision a read-only report database role and
+   persistent report storage readable by PHP-FPM, with the API mount
+   read-only. Configure monitoring and health checks, test backups and
+   restoration, and agree on a rollback and database recovery procedure.
+   Verify that the VM can pull all three GHCR images using credentials valid
+   for subsequent pulls; do not rely on a temporary workflow token.
+3. **Configure GitHub environments.** In repository settings, create
+   `staging` and `production` under **Environments**. For each, set deployment
+   branch/tag restrictions and required reviewers where supported. Verify
+   these protections are available for the repository's plan and visibility:
+   a workflow environment reference alone does not configure protection.
+   Production approval must be independent of staging; if reliable approval
+   is unavailable, keep automated deployment disabled and use a separately
+   authorized manual procedure.
+4. **Configure SSH.** In each GitHub environment, add secrets `SSH_HOST`,
+   `SSH_USER`, `SSH_PRIVATE_KEY` and `SSH_KNOWN_HOSTS`, and add variable
+   `DEPLOY_PATH`. Install the corresponding public key on the target and verify
+   the host-key fingerprint through an independent trusted channel before
+   storing the known-hosts entry. Do not trust unverified `ssh-keyscan` output
+   or put credentials in the repository, workflow arguments or logs.
+5. **Implement and review
+   [`.github/workflows/deploy.yml`](./.github/workflows/deploy.yml).**
+   - Retain the environment allow-list and the environment attached to each
+     deployment job. Read the environment-scoped secrets and variable from the
+     job; they are not supplied automatically by the caller's environment.
+   - Retain validation of the `commit`, `backend_image`, `frontend_image`,
+     `worker_image` and CI run ID against the successful run's manifest.
+     Add the remaining trusted-release and stale-release checks before
+     deployment; do not deploy `latest` or interpolate untrusted inputs into
+     shell commands.
+   - Replace each failing placeholder with the reviewed deployment procedure:
+     configure SSH with strict host-key checking and restricted key
+     permissions, pull the exact digests, run the reviewed one-shot
+     migration/provisioning step, then update the intended services. The
+     scheduler and results consumer must use the backend digest. Migrations
+     must remain compatible with the running version.
+   - Check readiness and safe smoke tests for the API, frontend, scheduler,
+     report generation/results and WebSocket routing. On failure, stop and
+     follow the approved recovery procedure; preserve persistent data and do
+     not automatically reverse migrations or restore a database.
+   - Keep active deployments from being canceled and serialize all deployments
+     sharing a target. The current shared group is conservative across both
+     environments; GitHub can replace an older pending run. Decide whether
+     that behavior is acceptable and prevent an older approved run from
+     overwriting a newer release.
+6. **Connect and verify.** Only after review, add an approved caller for the
+   reusable workflow after the successful tests and image build in
+   [`.github/workflows/ci.yml`](./.github/workflows/ci.yml). Pass the tested
+   commit and the three digest references from the validated release artifact;
+   preserve environment approval and do not allow caller concurrency to cancel
+   a deployment. Test rejection of invalid inputs and deployment failures,
+   then perform a controlled staging deployment including a rollback exercise.
+   Production requires its own approval. Keep GitLab CI until GitHub checks and
+   staging have been verified and a separate cutover is approved.
+
 
 ## Run With Docker
 

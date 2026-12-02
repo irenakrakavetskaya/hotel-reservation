@@ -1,0 +1,134 @@
+name: Deployment placeholders
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        required: true
+        type: string
+      commit:
+        required: true
+        type: string
+      backend_image:
+        required: true
+        type: string
+      frontend_image:
+        required: true
+        type: string
+      worker_image:
+        required: true
+        type: string
+      ci_run_id:
+        required: true
+        type: string
+      validation_only:
+        required: false
+        type: boolean
+        default: true
+      validation_mode:
+        required: false
+        type: string
+        default: release
+      rollback_reason:
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  validate-environment:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate requested environment
+        env:
+          DEPLOY_ENVIRONMENT: ${{ inputs.environment }}
+        run: |
+          case "$DEPLOY_ENVIRONMENT" in
+            staging|production) ;;
+            *) echo "Unsupported deployment environment." >&2; exit 1 ;;
+          esac
+
+  validate-release:
+    needs: validate-environment
+    runs-on: ubuntu-latest
+    env:
+      RELEASE_COMMIT: ${{ inputs.commit }}
+      BACKEND_IMAGE: ${{ inputs.backend_image }}
+      FRONTEND_IMAGE: ${{ inputs.frontend_image }}
+      WORKER_IMAGE: ${{ inputs.worker_image }}
+      CI_RUN_ID: ${{ inputs.ci_run_id }}
+      VALIDATION_MODE: ${{ inputs.validation_mode }}
+      VALIDATION_ONLY: ${{ inputs.validation_only }}
+      ROLLBACK_REASON: ${{ inputs.rollback_reason }}
+      DEPLOY_ENVIRONMENT: ${{ inputs.environment }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Validate release inputs
+        run: bash .github/scripts/validate-release.sh inputs
+      - name: Verify rollback ancestry and current validator
+        if: inputs.validation_mode == 'rollback'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/validate-release.sh rollback
+      - name: Verify CI run and artifact
+        id: artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/validate-release.sh run
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ steps.artifact.outputs.name }}
+          path: ${{ runner.temp }}/release-validation
+          run-id: ${{ inputs.ci_run_id }}
+          github-token: ${{ github.token }}
+      - name: Verify release manifest
+        env:
+          MANIFEST: ${{ runner.temp }}/release-validation/release-images.json
+        run: bash .github/scripts/validate-release.sh manifest
+      - name: Record rollback validation attempt
+        if: always() && inputs.validation_mode == 'rollback'
+        env:
+          VALIDATION_RESULT: ${{ job.status }}
+        run: |
+          {
+            echo '### Rollback validation audit (not deployment authorization)'
+            jq -n --arg actor "$GITHUB_ACTOR" --arg environment "$DEPLOY_ENVIRONMENT" \
+              --arg validator_commit "$GITHUB_SHA" --arg target_commit "$RELEASE_COMMIT" \
+              --arg ci_run "$CI_RUN_ID" --arg reason "$ROLLBACK_REASON" --arg result "$VALIDATION_RESULT" \
+              '{actor:$actor, environment:$environment, validator_commit:$validator_commit,
+                target_commit:$target_commit, ci_run:$ci_run, reason:$reason, result:$result}' | sed 's/^/    /'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  deploy-staging:
+    needs: validate-release
+    if: inputs.validation_only == false && inputs.environment == 'staging'
+    runs-on: ubuntu-latest
+    environment: staging
+    concurrency:
+      group: hotel-deployment
+      cancel-in-progress: false
+    steps:
+      - name: Block unconfigured staging deployment
+        run: |
+          echo "Staging deployment is not configured; no host was contacted." >&2
+          exit 1
+
+  deploy-production:
+    needs: validate-release
+    if: inputs.validation_only == false && inputs.environment == 'production'
+    runs-on: ubuntu-latest
+    environment: production
+    concurrency:
+      group: hotel-deployment
+      cancel-in-progress: false
+    steps:
+      - name: Block unconfigured production deployment
+        run: |
+          echo "Production deployment is not configured; no host was contacted." >&2
+          exit 1

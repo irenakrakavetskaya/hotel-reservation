@@ -1,0 +1,195 @@
+name: ${STAGING_PROJECT:?Set a unique staging project name}
+
+x-backend-environment: &backend-environment
+  APP_ENV: prod
+  APP_SECRET: ${STAGING_APP_SECRET:?Set a staging app secret}
+  DEFAULT_URI: https://localhost:${STAGING_HTTPS_PORT:?Set a free staging HTTPS port}
+  DATABASE_URL: postgresql://${STAGING_DB_USER:?Set a staging database user}:${STAGING_DB_PASSWORD:?Set a staging database password}@postgres:5432/${STAGING_DB_NAME:?Set a staging database name}?serverVersion=18&charset=utf8
+  REDIS_URL: redis://redis:6379
+  JWT_PASSPHRASE: ${STAGING_JWT_PASSPHRASE:?Set a staging JWT passphrase}
+  MESSENGER_REPORT_TRANSPORT_DSN: amqp://${STAGING_AMQP_USER:?Set a staging AMQP user}:${STAGING_AMQP_PASSWORD:?Set a staging AMQP password}@rabbitmq:5672/%2f
+  REPORTS_DIR: /app/var/reports
+  CENTRIFUGO_URL: http://centrifugo:8000
+  CENTRIFUGO_API_KEY: ${STAGING_CENTRIFUGO_API_KEY:?Set a staging Centrifugo API key}
+  CENTRIFUGO_TOKEN_SECRET: ${STAGING_CENTRIFUGO_TOKEN_SECRET:?Set a staging Centrifugo token secret}
+
+x-backend: &backend
+  image: ${STAGING_BACKEND_IMAGE:?Set the staging backend image}
+  environment: *backend-environment
+  volumes:
+    - ${STAGING_RUNTIME_DIR:?Set the staging runtime directory}/private.pem:/app/config/jwt/private.pem:ro
+    - ${STAGING_RUNTIME_DIR:?Set the staging runtime directory}/public.pem:/app/config/jwt/public.pem:ro
+  networks: [internal]
+
+services:
+  proxy:
+    image: ${STAGING_PROXY_IMAGE:?Set the staging proxy image}
+    build:
+      context: ../..
+      dockerfile: docker/staging/Dockerfile.proxy
+      args:
+        BACKEND_IMAGE: ${STAGING_BACKEND_IMAGE:?Set the staging backend image}
+    ports:
+      - "127.0.0.1:${STAGING_HTTPS_PORT:?Set a free staging HTTPS port}:443"
+    volumes:
+      - ${STAGING_RUNTIME_DIR:?Set the staging runtime directory}/tls.crt:/run/staging/tls.crt:ro
+      - ${STAGING_RUNTIME_DIR:?Set the staging runtime directory}/tls.key:/run/staging/tls.key:ro
+    networks: [internal, ingress]
+    depends_on: [backend, frontend, centrifugo]
+
+  backend:
+    <<: *backend
+    volumes:
+      - ${STAGING_RUNTIME_DIR:?Set the staging runtime directory}/private.pem:/app/config/jwt/private.pem:ro
+      - ${STAGING_RUNTIME_DIR:?Set the staging runtime directory}/public.pem:/app/config/jwt/public.pem:ro
+      - reports_data:/app/var/reports:ro
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      init-reports: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+
+  frontend:
+    image: ${STAGING_FRONTEND_IMAGE:?Set the staging frontend image}
+    environment:
+      API_SERVER_URL: http://proxy:8080/v1
+      NEXT_PUBLIC_API_URL: /v1
+      AUTH_COOKIE_SECURE: "true"
+    networks: [internal]
+
+  migrate:
+    <<: *backend
+    command:
+      - sh
+      - -ec
+      - |
+        php bin/console doctrine:migrations:migrate --no-interaction
+        psql --set=ON_ERROR_STOP=1 --host=postgres --username="$$POSTGRES_USER" --dbname="$$POSTGRES_DB" --file=/run/staging/report-reader.sql
+    environment:
+      <<: *backend-environment
+      POSTGRES_USER: ${STAGING_DB_USER:?Set a staging database user}
+      POSTGRES_DB: ${STAGING_DB_NAME:?Set a staging database name}
+      PGPASSWORD: ${STAGING_DB_PASSWORD:?Set a staging database password}
+      REPORT_DB_USER: ${STAGING_REPORT_DB_USER:?Set a staging report reader}
+      REPORT_DB_PASSWORD: ${STAGING_REPORT_DB_PASSWORD:?Set a staging report password}
+    volumes:
+      - ${STAGING_RUNTIME_DIR:?Set the staging runtime directory}/private.pem:/app/config/jwt/private.pem:ro
+      - ${STAGING_RUNTIME_DIR:?Set the staging runtime directory}/public.pem:/app/config/jwt/public.pem:ro
+      - ../postgres/seeds/report-reader.sql:/run/staging/report-reader.sql:ro
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  init-reports:
+    image: ${STAGING_WORKER_IMAGE:?Set the staging report worker image}
+    user: root
+    entrypoint: [sh, -ec]
+    command: ["chown 100:82 /data/reports && chmod 750 /data/reports"]
+    volumes:
+      - reports_data:/data/reports
+    networks: [internal]
+
+  scheduler:
+    <<: *backend
+    command: php bin/console messenger:consume scheduler_default --time-limit=3600 --memory-limit=128M
+    restart: unless-stopped
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+
+  reports-results:
+    <<: *backend
+    command: php bin/console messenger:consume reports_results --time-limit=3600 --memory-limit=128M
+    restart: unless-stopped
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      rabbitmq: { condition: service_healthy }
+
+  report-worker:
+    image: ${STAGING_WORKER_IMAGE:?Set the staging report worker image}
+    restart: unless-stopped
+    environment:
+      AMQP_URL: amqp://${STAGING_AMQP_USER:?Set a staging AMQP user}:${STAGING_AMQP_PASSWORD:?Set a staging AMQP password}@rabbitmq:5672/
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_NAME: ${STAGING_DB_NAME:?Set a staging database name}
+      DB_USER: ${STAGING_REPORT_DB_USER:?Set a staging report reader}
+      DB_PASSWORD: ${STAGING_REPORT_DB_PASSWORD:?Set a staging report password}
+      HEALTH_ADDR: :8081
+      REPORTS_DIR: /data/reports
+    volumes:
+      - reports_data:/data/reports
+    networks: [internal]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      init-reports: { condition: service_completed_successfully }
+      rabbitmq: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://127.0.0.1:8081/healthz"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  centrifugo:
+    image: centrifugo/centrifugo:v6.6.2
+    environment:
+      CENTRIFUGO_CLIENT_TOKEN_HMAC_SECRET_KEY: ${STAGING_CENTRIFUGO_TOKEN_SECRET:?Set a staging Centrifugo token secret}
+      CENTRIFUGO_CLIENT_TOKEN_AUDIENCE: centrifugo
+      CENTRIFUGO_CLIENT_TOKEN_ISSUER: hotel-reservation
+      CENTRIFUGO_CLIENT_ALLOWED_ORIGINS: https://localhost:${STAGING_HTTPS_PORT:?Set a free staging HTTPS port}
+      CENTRIFUGO_HTTP_API_KEY: ${STAGING_CENTRIFUGO_API_KEY:?Set a staging Centrifugo API key}
+    networks: [internal]
+
+  rabbitmq:
+    image: rabbitmq:3-management
+    hostname: staging-rabbit
+    environment:
+      RABBITMQ_NODENAME: rabbit@staging-rabbit
+      RABBITMQ_DEFAULT_USER: ${STAGING_AMQP_USER:?Set a staging AMQP user}
+      RABBITMQ_DEFAULT_PASS: ${STAGING_AMQP_PASSWORD:?Set a staging AMQP password}
+      RABBITMQ_ERLANG_COOKIE: ${STAGING_RABBIT_COOKIE:?Set a staging RabbitMQ cookie}
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    networks: [internal]
+    healthcheck:
+      test: ["CMD-SHELL", "rabbitmq-diagnostics -q check_running && rabbitmq-diagnostics -q check_port_connectivity"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: ${STAGING_DB_USER:?Set a staging database user}
+      POSTGRES_PASSWORD: ${STAGING_DB_PASSWORD:?Set a staging database password}
+      POSTGRES_DB: ${STAGING_DB_NAME:?Set a staging database name}
+    volumes:
+      - postgres_data:/var/lib/postgresql
+    networks: [internal]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    volumes:
+      - redis_data:/data
+    networks: [internal]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+networks:
+  internal:
+    internal: true
+  ingress:
+
+volumes:
+  postgres_data:
+  redis_data:
+  reports_data:
+  rabbitmq_data:

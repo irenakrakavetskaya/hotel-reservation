@@ -1,0 +1,62 @@
+name: Validate release
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Target environment (validation only)
+        required: true
+        type: choice
+        options:
+          - staging
+          - production
+      commit:
+        description: Tested release commit SHA
+        required: true
+        type: string
+      backend_image:
+        description: Backend image digest reference
+        required: true
+        type: string
+      frontend_image:
+        description: Frontend image digest reference
+        required: true
+        type: string
+      worker_image:
+        description: Report worker image digest reference
+        required: true
+        type: string
+      ci_run_id:
+        description: Successful CI run ID
+        required: true
+        type: string
+      validation_mode:
+        description: Release validation or validation of an older master ancestor
+        required: true
+        type: choice
+        default: release
+        options:
+          - release
+          - rollback
+      rollback_reason:
+        description: Single-line reason (10-500 characters), required for rollback
+        required: false
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  validate:
+    uses: ./.github/workflows/deploy.yml
+    with:
+      environment: ${{ inputs.environment }}
+      commit: ${{ inputs.commit }}
+      backend_image: ${{ inputs.backend_image }}
+      frontend_image: ${{ inputs.frontend_image }}
+      worker_image: ${{ inputs.worker_image }}
+      ci_run_id: ${{ inputs.ci_run_id }}
+      validation_only: true
+      validation_mode: ${{ inputs.validation_mode }}
+      rollback_reason: ${{ inputs.rollback_reason }}

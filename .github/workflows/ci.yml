@@ -1,0 +1,246 @@
+name: CI
+
+on:
+  push:
+    branches: ['**']
+    tags: ['**']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  lint-backend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          extensions: intl, pdo_pgsql, zip, redis, amqp
+          tools: composer:v2
+          coverage: none
+      - run: composer install --no-interaction --prefer-dist
+      - run: vendor/bin/php-cs-fixer fix --dry-run --diff
+      - run: vendor/bin/phpstan analyse --no-progress --memory-limit=1G
+      - run: composer openapi:check
+
+  test-backend:
+    needs: lint-backend
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_DB: hotel_reservations_test
+          POSTGRES_USER: hotel
+          POSTGRES_PASSWORD: hotel
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U hotel -d hotel_reservations_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      APP_ENV: test
+      DATABASE_URL: 'postgresql://hotel:hotel@127.0.0.1:5432/hotel_reservations_test?serverVersion=18&charset=utf8'
+      REDIS_URL: 'redis://127.0.0.1:6379'
+      TEST_REDIS_URL: 'redis://127.0.0.1:6379'
+      JWT_PASSPHRASE: ci-test-passphrase
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          extensions: intl, pdo_pgsql, zip, redis, amqp
+          tools: composer:v2
+          coverage: none
+      - run: composer install --no-interaction --prefer-dist
+      - run: php bin/console lexik:jwt:generate-keypair --no-interaction --skip-if-exists
+      - run: php bin/console doctrine:migrations:migrate --no-interaction --env=test
+      - run: mkdir -p var/test-results
+      - run: vendor/bin/phpunit --testdox --fail-on-skipped --log-junit var/test-results/junit.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: backend-junit
+          path: backend/var/test-results/junit.xml
+          if-no-files-found: warn
+
+  lint-frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm run check:api
+
+  test-frontend:
+    needs: lint-frontend
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm test
+
+  test-report-worker:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: report-worker
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: report-worker/go.mod
+          cache-dependency-path: report-worker/go.sum
+      - run: go test ./...
+
+  build:
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/'))
+    needs: [test-backend, test-frontend, test-report-worker]
+    runs-on: ubuntu-latest
+    concurrency:
+      group: ghcr-publish-${{ github.ref }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: write
+    env:
+      NEXT_PUBLIC_API_URL: ${{ vars.NEXT_PUBLIC_API_URL || '/v1' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare image names and tags
+        id: image
+        shell: bash
+        run: |
+          set -euo pipefail
+          registry="ghcr.io/${GITHUB_REPOSITORY,,}"
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            if [[ ! "$GITHUB_REF_NAME" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,119}$ ]]; then
+              echo "Git tag cannot be represented as a release image tag." >&2
+              exit 1
+            fi
+            tag="release-$GITHUB_REF_NAME"
+          else
+            tag="commit-$GITHUB_SHA"
+          fi
+          echo "registry=$registry" >> "$GITHUB_OUTPUT"
+          for image in backend frontend report-worker; do
+            {
+              echo "${image//-/_}_tags<<EOF"
+              echo "$registry/$image:$tag"
+              echo EOF
+            } >> "$GITHUB_OUTPUT"
+          done
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build backend image
+        id: backend
+        uses: docker/build-push-action@v6
+        with:
+          context: backend
+          file: docker/Dockerfile.backend
+          push: true
+          tags: ${{ steps.image.outputs.backend_tags }}
+      - name: Build frontend image
+        id: frontend
+        uses: docker/build-push-action@v6
+        with:
+          context: frontend
+          file: docker/Dockerfile.frontend
+          push: true
+          tags: ${{ steps.image.outputs.frontend_tags }}
+          build-args: |
+            NEXT_PUBLIC_API_URL=${{ env.NEXT_PUBLIC_API_URL }}
+            AUTH_COOKIE_SECURE=true
+      - name: Build report worker image
+        id: report-worker
+        uses: docker/build-push-action@v6
+        with:
+          context: report-worker
+          file: report-worker/Dockerfile
+          push: true
+          tags: ${{ steps.image.outputs.report_worker_tags }}
+      - name: Record release image digests
+        env:
+          REGISTRY: ${{ steps.image.outputs.registry }}
+          BACKEND_DIGEST: ${{ steps.backend.outputs.digest }}
+          FRONTEND_DIGEST: ${{ steps.frontend.outputs.digest }}
+          WORKER_DIGEST: ${{ steps.report-worker.outputs.digest }}
+        run: |
+          set -euo pipefail
+          for digest in "$BACKEND_DIGEST" "$FRONTEND_DIGEST" "$WORKER_DIGEST"; do
+            [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]] || { echo "Invalid image digest." >&2; exit 1; }
+          done
+          jq -n \
+            --arg commit "$GITHUB_SHA" \
+            --arg backend "$REGISTRY/backend@$BACKEND_DIGEST" \
+            --arg frontend "$REGISTRY/frontend@$FRONTEND_DIGEST" \
+            --arg worker "$REGISTRY/report-worker@$WORKER_DIGEST" \
+            '{commit: $commit, images: {backend: $backend, frontend: $frontend, report_worker: $worker}}' > release-images.json
+      - name: Check default-branch tip
+        if: github.ref == 'refs/heads/master'
+        id: default-tip
+        run: |
+          set -euo pipefail
+          tip="$(git ls-remote --exit-code origin refs/heads/master | cut -f1)"
+          if [[ "$tip" == "$GITHUB_SHA" ]]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Skipping latest tags for a superseded commit."
+            echo "current=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Tag default-branch images as latest
+        if: github.ref == 'refs/heads/master' && steps.default-tip.outputs.current == 'true'
+        env:
+          REGISTRY: ${{ steps.image.outputs.registry }}
+          BACKEND_DIGEST: ${{ steps.backend.outputs.digest }}
+          FRONTEND_DIGEST: ${{ steps.frontend.outputs.digest }}
+          WORKER_DIGEST: ${{ steps.report-worker.outputs.digest }}
+        run: |
+          docker buildx imagetools create --tag "$REGISTRY/backend:latest" "$REGISTRY/backend@$BACKEND_DIGEST"
+          docker buildx imagetools create --tag "$REGISTRY/frontend:latest" "$REGISTRY/frontend@$FRONTEND_DIGEST"
+          docker buildx imagetools create --tag "$REGISTRY/report-worker:latest" "$REGISTRY/report-worker@$WORKER_DIGEST"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-images-${{ github.run_id }}-${{ github.run_attempt }}
+          path: release-images.json
+          if-no-files-found: error
