@@ -150,6 +150,22 @@ jobs:
       - run: go test ./...
     timeout-minutes: 2
 
+  test-coding-agent:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: coding-agent
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: coding-agent/go.mod
+          cache-dependency-path: coding-agent/go.sum
+      - run: test -z "$(gofmt -l cmd internal)"
+      - run: go build ./...
+      - run: go test -race ./...
+    timeout-minutes: 5
+
   test-recovery:
     runs-on: ubuntu-latest
     steps:
@@ -164,7 +180,7 @@ jobs:
 
   build:
     if: github.event_name == 'push' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/'))
-    needs: [lint-backend, test-backend, lint-frontend, test-frontend, test-report-worker, test-recovery]
+    needs: [lint-backend, test-backend, lint-frontend, test-frontend, test-report-worker, test-coding-agent, test-recovery]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     concurrency:

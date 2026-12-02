@@ -146,6 +146,15 @@ test:frontend:
     - npm ci --cache .npm --prefer-offline
     - npm test
 
+test:coding-agent:
+  stage: test
+  image: golang:1.26
+  script:
+    - cd coding-agent
+    - test -z "$(gofmt -l cmd internal)"
+    - go build ./...
+    - go test -race ./...
+
 # ============================== build ==============================
 # Builds run only on the default branch or on tags — feature branches stop
 # at test. Images are tagged with the git tag (on tags) or the short commit

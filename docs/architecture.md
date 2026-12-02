@@ -76,8 +76,6 @@ Report generation uses an asynchronous workflow:
 
 The report worker uses a read-only database role. The API mounts report storage read-only.
 
-The worker writes files with group-read access for PHP-FPM's `www-data` group ID 82.
-
 ### Real-time notifications
 
 Symfony sends best-effort report invalidations to Centrifugo after committed report changes.

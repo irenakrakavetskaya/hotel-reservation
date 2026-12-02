@@ -155,8 +155,6 @@ The worker generates PDF files, and the results consumer updates report status:
 
 The API mounts report storage read-only.
 
-The worker writes files with group-read access for PHP-FPM's `www-data` group ID 82. Other deployment environments must grant the API equivalent access.
-
 The local Compose stack supplies development defaults for:
 
 - `RABBITMQ_USER`

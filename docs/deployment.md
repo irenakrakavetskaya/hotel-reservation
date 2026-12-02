@@ -88,8 +88,6 @@ Use persistent report storage readable by PHP-FPM.
 
 Mount the report volume read-only in the API.
 
-The worker writes files with group-read access for PHP-FPM's `www-data` group ID 82. Provide equivalent access if the deployment uses a different UID/GID arrangement.
-
 ### Image registry access
 
 Ensure the deployment host can pull all three GHCR images using credentials valid for subsequent pulls.

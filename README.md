@@ -154,6 +154,24 @@ dc down
 
 To stop the services without removing persistent volumes, do not add `-v`.
 
+## Coding Agent
+
+The local [Go coding agent](coding-agent/) uses the GitHub Copilot SDK to
+inspect the repository, propose a plan, make approved edits, and run approved
+checks. It requires Linux with `openat2`, Go 1.26+, Git, and Copilot access.
+
+From the repository root, bundle the pinned runtime and start the agent:
+
+```bash
+cd coding-agent/cmd/agent
+go tool bundler
+go run . -root ../../..
+```
+
+See the [coding agent usage guide](docs/coding-agent-usage.md) for task
+workflow, approvals, prerequisites, and safety limitations. The agent is
+**not a sandbox**; prompts and source excerpts may be sent to Copilot.
+
 ## Testing and Code Quality
 
 The commands below run on the host. See the [Development Guide](docs/development.md)
@@ -234,9 +252,6 @@ See:
     WebSocket invalidations and HTTP reconciliation.
   - [Staging Recovery](docs/staging-recovery.md) — Isolated local recovery drill; not a production runbook.
   - [Rollback](docs/rollback.md) — Draft production recovery policy; not an executable runbook.
-- **Design and implementation status**
-  - [Implementation Plan](docs/IMPLEMENTATION_PLAN.md) — Domain design,
-    invariants, and implemented versus outstanding scope.
 
 ## Development Guidelines
 
