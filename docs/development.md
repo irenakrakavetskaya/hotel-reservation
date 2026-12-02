@@ -1,0 +1,282 @@
+# Local Development
+
+## Prerequisites
+
+For local development, use Docker Compose.
+
+For commands executed directly on the host:
+
+- PHP 8.5 or later, but below PHP 9
+- Composer
+- Node.js 22 and npm
+- Go for report-worker development
+
+## Start the application
+
+From the repository root, build and start the services:
+
+```bash
+docker compose -f docker/docker-compose.yml up -d --build
+```
+
+On subsequent runs:
+
+```bash
+docker compose -f docker/docker-compose.yml up -d
+```
+
+Rebuild after changing Dockerfiles or dependency manifests:
+
+```bash
+docker compose -f docker/docker-compose.yml up -d --build
+```
+
+The one-shot `migrate` service:
+
+- Waits for PostgreSQL.
+- Synchronizes Composer dependencies into the persistent `backend_vendor` volume.
+- Clears Symfony's cache.
+- Applies pending Doctrine migrations.
+- Provisions the read-only report database role.
+
+Dependent application and worker services start only after successful completion.
+
+Each `up` runs the migration service again; Doctrine applies only new migrations.
+
+Existing running services are not stopped while migrations run. Migrations must therefore remain compatible with the currently running application.
+
+## Local URLs
+
+| Service | Address |
+|---|---|
+| Frontend | http://localhost:8090/ |
+| API | http://localhost:8090/v1/ |
+| PostgreSQL | localhost:5432 |
+| Redis | localhost:6379 |
+
+Change the HTTP port:
+
+```bash
+HTTP_PORT=8091 docker compose -f docker/docker-compose.yml up --build
+```
+
+The frontend API URL is supplied at build time and runtime; rebuild when changing `HTTP_PORT` so both configurations stay aligned.
+
+For local HTTP development, use:
+
+```bash
+AUTH_COOKIE_SECURE=false docker compose -f docker/docker-compose.yml up
+```
+
+Set `AUTH_COOKIE_SECURE=true` when serving the frontend over HTTPS.
+
+## Environment configuration
+
+Local Compose explicitly sets:
+
+```dotenv
+APP_ENV=dev
+APP_DEBUG=1
+```
+
+The backend image defaults to production mode with debugging disabled.
+
+Symfony loads defaults from `backend/.env`. For local overrides:
+
+```bash
+cp backend/.env.example backend/.env.local
+```
+
+Replace placeholder credentials and secrets. Keep `.env.local` uncommitted.
+
+Use matching credentials for PostgreSQL, RabbitMQ, and Centrifugo.
+
+The local Compose configuration accepts database and RabbitMQ credentials as raw components and encodes them when constructing connection URLs.
+
+Important:
+
+- Empty credentials are unsupported.
+- Rebuild backend and report-worker images after changing these settings.
+- Direct image users can provide complete connection URLs instead.
+- Do not provide both a complete URL and its raw components.
+- `DATABASE_URL` must be a complete URL, not a string containing Symfony `%parameter%` placeholders.
+
+## Backend development
+
+From `backend/`:
+
+```bash
+composer install
+composer lint
+```
+
+On a host without the AMQP PHP extension, install dependencies with
+`composer install --ignore-platform-req=ext-amqp`, as the backend image does.
+The host-only override does not install or replace the extension in the
+runtime; run the application in the configured Docker environment.
+
+Generate JWT keys:
+
+```bash
+docker compose -f docker/docker-compose.yml exec backend \
+  php bin/console lexik:jwt:generate-keypair
+```
+
+When running the backend outside Docker, apply migrations:
+
+```bash
+php bin/console doctrine:migrations:migrate
+```
+
+### Backend tests
+
+Backend integration tests truncate database tables.
+
+Always use a dedicated `*_test` database:
+
+```bash
+composer test
+```
+
+Make sure `DATABASE_URL` points to the test database before running tests.
+
+The Docker test command is documented in `AGENTS.md`.
+
+The Redis integration test requires `TEST_REDIS_URL` pointing to an isolated Redis instance. It is skipped when the variable is unset. The test uses unique keys and does not flush Redis.
+
+## Frontend development
+
+From `frontend/`:
+
+```bash
+npm install
+npm run dev
+```
+
+Useful commands:
+
+```bash
+npm run lint
+npm run typecheck
+npm test
+npm run build
+npm run test:watch
+```
+
+Tests use Vitest and React Testing Library with jsdom.
+
+They are located in `frontend/tests/` and mirror the source tree (`*.test.ts(x)`).
+
+### Main frontend routes
+
+- `/hotels` — hotel browsing.
+- Hotel and room-type detail pages.
+- `/hotels/{hotelId}/room-types/{roomTypeId}/availability` — availability checks.
+- `/register` — registration.
+- `/login` — login.
+- `/reservations` — reservation history and actions.
+- `/admin` — staff management.
+- `/admin/reports` — PDF reports.
+
+JWTs are never stored in browser local storage. Next.js route handlers keep JWTs in an HttpOnly, SameSite=Lax cookie and redirect successful authentication to `/reservations`.
+
+## Report worker
+
+Run Go worker tests from `report-worker/`:
+
+```bash
+go test ./...
+```
+
+## Demo data
+
+Compose automatically applies migrations and provisions the report-reader role.
+
+The report-reader seed:
+
+- Updates the role password from `REPORT_DB_PASSWORD`.
+- Grants `SELECT` on `public.reservation`.
+
+Set `REPORT_DB_USER` and `REPORT_DB_PASSWORD` consistently for the migrate service and report worker.
+
+After changing these values, rerun:
+
+```bash
+docker compose -f docker/docker-compose.yml up -d
+```
+
+The database provisioning account needs permission to create or alter the reader role and grant access.
+
+### Optional data jobs
+
+Backfill inventory:
+
+```bash
+docker compose -f docker/docker-compose.yml exec backend \
+  php bin/console app:inventory:prepopulate --backfill
+```
+
+Recompute rates:
+
+```bash
+docker compose -f docker/docker-compose.yml exec backend \
+  php bin/console app:rates:recompute
+```
+
+### Demo seed
+
+```bash
+docker compose -f docker/docker-compose.yml exec backend \
+  php bin/console app:demo:seed
+```
+
+The seed is safe to run repeatedly. It adds demo users, hotels, rooms, inventory, rates, and four reservations without deleting existing records.
+
+It requires the Redis extension.
+
+Demo credentials:
+
+| Role | Email | Password |
+|---|---|---|
+| Customer | demo@example.com | demo-password |
+| Staff | staff@example.com | staff-password |
+
+These credentials are for local development only; replace or disable them before any deployment.
+
+## Git hooks
+
+Enable repository hooks once per clone:
+
+```bash
+git config core.hooksPath .githooks
+```
+
+The hooks perform the following checks:
+
+| Hook | Checks |
+|---|---|
+| `pre-commit` | Backend `composer lint` when backend files are staged |
+| `pre-commit` | Frontend `npm run lint` and `npm run typecheck` when frontend files are staged |
+| `pre-push` | `composer test` and `npm test` |
+
+Backend commands require PHP 8.5 or later (below PHP 9) and installed Composer dependencies.
+
+If host PHP is incompatible, `pre-commit` runs backend lint in a Composer Docker container. Docker must be running.
+
+Other backend commands, including `pre-push` tests, still require compatible host PHP.
+
+Use `--no-verify` to bypass hooks when necessary.
+
+## Stop the application
+
+```bash
+docker compose -f docker/docker-compose.yml down
+```
+
+## Contributor guidance
+
+Before changing backend or frontend code, read the relevant rules in `.claude/rules/`.
+
+For reservation-related changes, also read:
+
+`.claude/skills/reservation-domain/SKILL.md`

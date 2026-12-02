@@ -38,8 +38,9 @@ enable deployment based on this draft alone.
   The backend probe runs in a separate PHP CLI process with a five-second
   deadline and requires the `timeout` executable in the runtime image.
 
-See the [GitHub deployment setup](../README.md#setting-up-github-deployment)
-and [migration plan](./github_deploy.md) for deployment prerequisites.
+See the [deployment guide](./deployment.md) for current deployment status and
+prerequisites. The [GitHub deployment plan](./github_deploy.md) is a historical
+proposal, not an execution checklist.
 
 ## Before deployment is enabled
 

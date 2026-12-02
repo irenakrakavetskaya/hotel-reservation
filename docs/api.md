@@ -1,0 +1,275 @@
+# API
+
+## Base URL
+
+With the default Docker Compose configuration:
+
+```text
+http://localhost:8090/v1/
+```
+
+## OpenAPI documentation
+
+Staff and administrators can access the documentation UI at:
+
+```text
+/admin/api-doc
+```
+
+The user must be signed in. Symfony verifies the session token and current staff role before returning the documentation.
+
+The UI serves bundled assets and fetches its schema through an authorized same-origin proxy.
+
+Direct backend access to the OpenAPI schema requires a staff bearer token:
+
+```text
+/v1/admin/api-doc/openapi.json
+```
+
+Documentation responses are not cached.
+
+Swagger UI assets are bundled and work offline rather than loading from a third-party CDN. The Twig bundle is a runtime dependency, so the documentation UI is available in production installs as well as development.
+
+### Swagger authorization
+
+The Swagger **Authorize** button accepts a separately obtained API bearer token.
+
+It does not use or expose the frontend's HttpOnly session cookie, and the token is not persisted by the UI.
+
+Interactive requests can make real changes. Use test accounts and data when appropriate.
+
+### Updating the API specification
+
+After changing API controllers or DTOs, regenerate the OpenAPI specification and frontend types:
+
+```bash
+cd backend && composer openapi:dump && cd ../frontend && npm run gen:api
+```
+
+CI checks:
+
+```bash
+composer openapi:check
+npm run check:api
+```
+
+The committed `openapi.json` is generated from backend metadata. Frontend type generation does not require a running backend.
+
+Route and contract tests supplement these checks; generated-file comparisons alone cannot prove that documentation matches runtime behavior.
+
+## Authentication
+
+### Login
+
+```http
+POST /v1/auth/login
+```
+
+Request fields:
+
+- `email`
+- `password`
+
+### Registration
+
+```http
+POST /v1/auth/register
+```
+
+Request fields:
+
+- `email`
+- `password`
+- `passwordConfirmation`
+
+Passwords must be between 8 and 255 characters.
+
+Public registration always creates `ROLE_USER`. Staff and administrator roles must be provisioned by trusted administrators.
+
+### Rate limits
+
+Both limiters use the application cache (Redis).
+
+| Operation | Limit |
+|---|---|
+| Login | 5 failed attempts per minute per username and IP |
+| Registration | 10 requests per 15 minutes per client IP |
+
+A limited registration request returns `429` with a `Retry-After` header.
+
+## Roles and user management
+
+`ROLE_ADMIN` inherits `ROLE_STAFF`.
+
+### List users
+
+```http
+GET /v1/admin/users?search=&limit=&offset=
+```
+
+### Update user roles
+
+```http
+PUT /v1/admin/users/{id}/roles
+Content-Type: application/json
+```
+
+Example:
+
+```json
+{
+  "roles": ["ROLE_STAFF"]
+}
+```
+
+The last administrator cannot be demoted. This operation returns `409`.
+
+Bootstrap the first administrator:
+
+```bash
+php bin/console app:user:promote <email> --role=ROLE_ADMIN
+```
+
+The API reloads current roles from the database for every request.
+
+The frontend reflects role changes at the next login because roles are also included in its JWT.
+
+## Hotels and room types
+
+Retrieve room types:
+
+```http
+GET /v1/hotels/{hotelId}/room-types
+```
+
+Reads are public. Writes require staff access.
+
+## Availability
+
+Public availability endpoint:
+
+```http
+GET /v1/hotels/{hotelId}/room-types/{roomTypeId}/availability
+```
+
+Query parameters:
+
+| Parameter | Description |
+|---|---|
+| `startDate` | Stay start date |
+| `endDate` | Stay end date |
+| `roomCount` | Requested number of rooms; defaults to `1` |
+
+Stay dates use the half-open interval `[startDate, endDate)`.
+
+## Reservations
+
+Reservation creation, history, payment and cancellation require authentication.
+
+The client supplies `reservationID` when creating a reservation and reuses it for retries. It is the reservation primary key and provides idempotency.
+
+### Reservation history
+
+```http
+GET /v1/reservations
+```
+
+### Mock payment
+
+```http
+POST /v1/payments
+Content-Type: application/json
+```
+
+Example:
+
+```json
+{
+  "reservationID": "<reservation-id>",
+  "approved": true
+}
+```
+
+`approved` is a boolean. Payment transitions pending reservations to paid or rejected.
+
+### Cancellation
+
+```http
+DELETE /v1/reservations/{id}
+```
+
+## Reservation reports
+
+The report API is staff-only.
+
+### Create a report
+
+```http
+POST /v1/admin/reports
+Content-Type: application/json
+```
+
+Example:
+
+```json
+{
+  "from": "YYYY-MM-DD",
+  "to": "YYYY-MM-DD"
+}
+```
+
+### List reports
+
+```http
+GET /v1/admin/reports
+```
+
+Returns the latest 50 reports.
+
+### Get report status
+
+```http
+GET /v1/admin/reports/{id}
+```
+
+### Download a report
+
+```http
+GET /v1/admin/reports/{id}/download
+```
+
+Downloads a completed PDF. An unfinished report returns `409`.
+
+### Obtain a real-time connection token
+
+```http
+GET /v1/admin/realtime/token
+```
+
+Returns a short-lived connection token.
+
+### Report semantics
+
+- Date ranges use inclusive UTC dates.
+- The maximum range is one year.
+- The end date cannot be in the future.
+- Reports filter by reservation creation date.
+- Status counts reflect current reservation statuses.
+- Revenue totals include current paid reservations in USD.
+
+Reports do not represent historical payment or revenue figures.
+
+## Cache behavior
+
+Redis provides cache-aside reads for:
+
+- Hotels
+- Room types
+- Rooms
+- Availability
+- Rates
+- Inventory
+
+Writes invalidate or refresh affected cached data after successful database writes.
+
+PostgreSQL remains the source of truth.
