@@ -329,6 +329,12 @@ docker compose -f docker/docker-compose.yml down
 
 ## Backend Development
 
+Symfony loads the tracked `backend/.env` defaults automatically. For local
+overrides, copy [`backend/.env.example`](./backend/.env.example) to
+`backend/.env.local` and replace the placeholder credentials and secrets.
+Use matching credentials for PostgreSQL, RabbitMQ and Centrifugo, and keep
+`.env.local` uncommitted.
+
 From `backend/`:
 
 ```bash

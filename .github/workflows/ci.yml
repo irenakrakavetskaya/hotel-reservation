@@ -16,7 +16,7 @@ jobs:
       run:
         working-directory: backend
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.5'
@@ -64,7 +64,7 @@ jobs:
       run:
         working-directory: backend
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.5'
@@ -76,7 +76,7 @@ jobs:
       - run: php bin/console doctrine:migrations:migrate --no-interaction --env=test
       - run: mkdir -p var/test-results
       - run: vendor/bin/phpunit --testdox --fail-on-skipped --log-junit var/test-results/junit.xml
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: backend-junit
@@ -89,7 +89,7 @@ jobs:
       run:
         working-directory: frontend
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -107,7 +107,7 @@ jobs:
       run:
         working-directory: frontend
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -122,7 +122,7 @@ jobs:
       run:
         working-directory: report-worker
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-go@v5
         with:
           go-version-file: report-worker/go.mod
@@ -142,7 +142,7 @@ jobs:
     env:
       NEXT_PUBLIC_API_URL: ${{ vars.NEXT_PUBLIC_API_URL || '/v1' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Prepare image names and tags
         id: image
         shell: bash
@@ -166,15 +166,15 @@ jobs:
               echo EOF
             } >> "$GITHUB_OUTPUT"
           done
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Build backend image
         id: backend
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: backend
           file: docker/Dockerfile.backend
@@ -182,7 +182,7 @@ jobs:
           tags: ${{ steps.image.outputs.backend_tags }}
       - name: Build frontend image
         id: frontend
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: frontend
           file: docker/Dockerfile.frontend
@@ -193,7 +193,7 @@ jobs:
             AUTH_COOKIE_SECURE=true
       - name: Build report worker image
         id: report-worker
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: report-worker
           file: report-worker/Dockerfile
@@ -239,7 +239,7 @@ jobs:
           docker buildx imagetools create --tag "$REGISTRY/backend:latest" "$REGISTRY/backend@$BACKEND_DIGEST"
           docker buildx imagetools create --tag "$REGISTRY/frontend:latest" "$REGISTRY/frontend@$FRONTEND_DIGEST"
           docker buildx imagetools create --tag "$REGISTRY/report-worker:latest" "$REGISTRY/report-worker@$WORKER_DIGEST"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: release-images-${{ github.run_id }}-${{ github.run_attempt }}
           path: release-images.json
