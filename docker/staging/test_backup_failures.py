@@ -4,6 +4,7 @@ import os
 import subprocess
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 
@@ -140,85 +141,112 @@ else:
 
 class BackupFailureTest(unittest.TestCase):
     def test_interruption_restores_services_and_keeps_incomplete(self):
-        for failure in ("success", "stop_apps", "stop_centrifugo", "redis_save", "redis_status", "stop_broker",
-                        "stop_redis", "disconnect",
-                        "dump", "archive_reports_data", "archive_rabbitmq_data", "archive_redis_data",
-                        "tar", "checksum", "restart"):
-            with self.subTest(failure=failure), tempfile.TemporaryDirectory() as temp:
-                root = Path(temp)
-                binaries = root / "bin"
-                binaries.mkdir()
-                backups = root / "backups"
-                backups.mkdir(mode=0o700)
-                env_file = root / "staging.env"
-                env_file.write_text("")
-                record = {
-                    "format": 2, "project": PROJECT, "recovery_set_id": "test",
-                    "secrets_bundle_version": "test", "configuration_version": "test",
-                    "compose_revision": "a" * 40, "release_commit": "a" * 40,
-                    "backend_image": PREFIX + "backend@sha256:" + "b" * 64,
-                    "frontend_image": PREFIX + "frontend@sha256:" + "c" * 64,
-                    "worker_image": PREFIX + "report-worker@sha256:" + "d" * 64,
-                    "proxy_image": PREFIX + "staging-proxy@sha256:" + "e" * 64,
-                    "schema_sha256": hashlib.sha256(b"Version1\n").hexdigest(),
-                }
-                record_file = root / "record.json"
-                record_file.write_text(json.dumps(record))
-                proxy = {
-                    "format": 1, "source_commit": "a" * 40, "context_commit": "a" * 40,
-                    "backend_image": record["backend_image"], "proxy_image": record["proxy_image"],
-                    "nginx_image": NGINX, "platform": "linux/amd64",
-                    "build_args": {"BACKEND_IMAGE": record["backend_image"], "NGINX_IMAGE": NGINX},
-                    "sha256": {name: "f" * 64 for name in ("dockerfile", "dockerignore", "nginx_config", "routes")},
-                }
-                proxy_file = root / "proxy.json"
-                proxy_file.write_text(json.dumps(proxy))
-                state_file = root / "state.json"
-                state_file.write_text(json.dumps({
-                    "services": SERVICES, "running": {s: True for s in SERVICES},
-                    "network": True, "lock": False, "failed": False,
-                }))
-                self.executable(binaries / "docker", DOCKER)
-                self.executable(binaries / "git", '#!/bin/sh\ncase "$*" in *--show-toplevel*) echo /test ;; *"rev-parse HEAD"*) printf "%040d\\n" 0 | tr 0 a ;; esac\n')
-                self.executable(binaries / "gh", '#!/bin/sh\njq -n --slurpfile p "$PROXY" \'[{verificationResult:{statement:{predicate:$p[0]}}}]\'\n')
-                self.executable(binaries / "sha256sum", '#!/bin/sh\ncase "$*" in *database.dump*) if [ "$FAIL" = checksum ]; then : > "$STATE.checksum"; exit 1; fi ;; esac\nexec /usr/bin/sha256sum "$@"\n')
-                env = os.environ | {
-                    "PATH": str(binaries) + os.pathsep + os.environ["PATH"], "STATE": str(state_file),
-                    "RECORD": str(record_file), "PROXY": str(proxy_file), "FAIL": failure,
-                }
-                result = subprocess.run(
-                    ["bash", str(ROOT / "backup.sh"), PROJECT, str(env_file), str(backups),
-                     str(record_file), str(proxy_file)],
-                    env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
+        scenarios = (
+            "success",
+            "stop_apps",
+            "stop_centrifugo",
+            "redis_save",
+            "redis_status",
+            "stop_broker",
+            "stop_redis",
+            "disconnect",
+            "dump",
+            "archive_reports_data",
+            "archive_rabbitmq_data",
+            "archive_redis_data",
+            "tar",
+            "checksum",
+            "restart",
+        )
+        failures = []
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            futures = {executor.submit(self.run_scenario, scenario): scenario for scenario in scenarios}
+            for future in as_completed(futures):
+                scenario = futures[future]
+                try:
+                    future.result()
+                except Exception as error:
+                    failures.append(f"{scenario}: {error}")
+
+        self.assertFalse(failures, "\n".join(failures))
+
+    def run_scenario(self, failure):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            binaries = root / "bin"
+            binaries.mkdir()
+            backups = root / "backups"
+            backups.mkdir(mode=0o700)
+            env_file = root / "staging.env"
+            env_file.write_text("")
+            record = {
+                "format": 2, "project": PROJECT, "recovery_set_id": "test",
+                "secrets_bundle_version": "test", "configuration_version": "test",
+                "compose_revision": "a" * 40, "release_commit": "a" * 40,
+                "backend_image": PREFIX + "backend@sha256:" + "b" * 64,
+                "frontend_image": PREFIX + "frontend@sha256:" + "c" * 64,
+                "worker_image": PREFIX + "report-worker@sha256:" + "d" * 64,
+                "proxy_image": PREFIX + "staging-proxy@sha256:" + "e" * 64,
+                "schema_sha256": hashlib.sha256(b"Version1\n").hexdigest(),
+            }
+            record_file = root / "record.json"
+            record_file.write_text(json.dumps(record))
+            proxy = {
+                "format": 1, "source_commit": "a" * 40, "context_commit": "a" * 40,
+                "backend_image": record["backend_image"], "proxy_image": record["proxy_image"],
+                "nginx_image": NGINX, "platform": "linux/amd64",
+                "build_args": {"BACKEND_IMAGE": record["backend_image"], "NGINX_IMAGE": NGINX},
+                "sha256": {name: "f" * 64 for name in ("dockerfile", "dockerignore", "nginx_config", "routes")},
+            }
+            proxy_file = root / "proxy.json"
+            proxy_file.write_text(json.dumps(proxy))
+            state_file = root / "state.json"
+            state_file.write_text(json.dumps({
+                "services": SERVICES, "running": {s: True for s in SERVICES},
+                "network": True, "lock": False, "failed": False,
+            }))
+            self.executable(binaries / "docker", DOCKER)
+            self.executable(binaries / "git", '#!/bin/sh\ncase "$*" in *--show-toplevel*) echo /test ;; *"rev-parse HEAD"*) printf "%040d\\n" 0 | tr 0 a ;; esac\n')
+            self.executable(binaries / "gh", '#!/bin/sh\njq -n --slurpfile p "$PROXY" \'[{verificationResult:{statement:{predicate:$p[0]}}}]\'\n')
+            self.executable(binaries / "sha256sum", '#!/bin/sh\ncase "$*" in *database.dump*) if [ "$FAIL" = checksum ]; then : > "$STATE.checksum"; exit 1; fi ;; esac\nexec /usr/bin/sha256sum "$@"\n')
+            env = os.environ | {
+                "PATH": str(binaries) + os.pathsep + os.environ["PATH"], "STATE": str(state_file),
+                "RECORD": str(record_file), "PROXY": str(proxy_file), "FAIL": failure,
+            }
+            result = subprocess.run(
+                ["bash", str(ROOT / "backup.sh"), PROJECT, str(env_file), str(backups),
+                 str(record_file), str(proxy_file)],
+                cwd=root, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
+            )
+            state = json.loads(state_file.read_text())
+            if failure == "success":
+                self.assertEqual(0, result.returncode, result.stderr.decode())
+                snapshots = list(backups.glob("*/COMPLETE"))
+                self.assertEqual(1, len(snapshots))
+                verified = subprocess.run(
+                    ["bash", str(ROOT / "verify-backup.sh"), str(snapshots[0].parent)],
+                    cwd=root, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
                 )
-                state = json.loads(state_file.read_text())
-                if failure == "success":
-                    self.assertEqual(0, result.returncode, result.stderr.decode())
-                    snapshots = list(backups.glob("*/COMPLETE"))
-                    self.assertEqual(1, len(snapshots))
-                    verified = subprocess.run(
-                        ["bash", str(ROOT / "verify-backup.sh"), str(snapshots[0].parent)],
-                        env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
-                    )
-                    self.assertEqual(0, verified.returncode, verified.stderr.decode())
-                    self.assertFalse(state["lock"])
-                    self.assertTrue(state["network"])
-                    self.assertTrue(all(state["running"].values()))
-                    continue
-                self.assertNotEqual(0, result.returncode, result.stderr.decode())
-                if failure not in ("tar", "checksum", "restart"):
-                    self.assertTrue(state["failed"], result.stderr.decode())
-                if failure == "tar":
-                    self.assertIn(b"archive validation failed", result.stderr.lower())
-                if failure == "checksum":
-                    self.assertTrue(Path(str(state_file) + ".checksum").exists(), result.stderr.decode())
-                if failure == "restart":
-                    self.assertIn(b"operator intervention required", result.stderr)
+                self.assertEqual(0, verified.returncode, verified.stderr.decode())
                 self.assertFalse(state["lock"])
                 self.assertTrue(state["network"])
-                for service, running in state["running"].items():
-                    self.assertEqual(service != "proxy" or failure != "restart", running, service)
-                self.assertFalse(list(backups.glob("*/COMPLETE")))
+                self.assertTrue(all(state["running"].values()))
+                return
+
+            self.assertNotEqual(0, result.returncode, result.stderr.decode())
+            if failure not in ("tar", "checksum", "restart"):
+                self.assertTrue(state["failed"], result.stderr.decode())
+            if failure == "tar":
+                self.assertIn(b"archive validation failed", result.stderr.lower())
+            if failure == "checksum":
+                self.assertTrue(Path(str(state_file) + ".checksum").exists(), result.stderr.decode())
+            if failure == "restart":
+                self.assertIn(b"operator intervention required", result.stderr)
+            self.assertFalse(state["lock"])
+            self.assertTrue(state["network"])
+            for service, running in state["running"].items():
+                self.assertEqual(service != "proxy" or failure != "restart", running, service)
+            self.assertFalse(list(backups.glob("*/COMPLETE")))
 
     def executable(self, path, content):
         path.write_text(content)

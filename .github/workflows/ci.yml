@@ -23,13 +23,22 @@ jobs:
           extensions: intl, pdo_pgsql, zip, redis, amqp
           tools: composer:v2
           coverage: none
+      - name: Get Composer cache directory
+        id: composer-cache
+        run: echo "dir=$(composer config cache-files-dir)" >> "$GITHUB_OUTPUT"
+      - name: Cache Composer packages
+        uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: ${{ steps.composer-cache.outputs.dir }}
+          key: ${{ runner.os }}-php-8.5-composer-${{ hashFiles('backend/composer.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-php-8.5-composer-
       - run: composer install --no-interaction --prefer-dist
       - run: vendor/bin/php-cs-fixer fix --dry-run --diff
       - run: vendor/bin/phpstan analyse --no-progress --memory-limit=1G
       - run: composer openapi:check
 
   test-backend:
-    needs: lint-backend
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -71,6 +80,16 @@ jobs:
           extensions: intl, pdo_pgsql, zip, redis, amqp
           tools: composer:v2
           coverage: none
+      - name: Get Composer cache directory
+        id: composer-cache
+        run: echo "dir=$(composer config cache-files-dir)" >> "$GITHUB_OUTPUT"
+      - name: Cache Composer packages
+        uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: ${{ steps.composer-cache.outputs.dir }}
+          key: ${{ runner.os }}-php-8.5-composer-${{ hashFiles('backend/composer.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-php-8.5-composer-
       - run: composer install --no-interaction --prefer-dist
       - run: php bin/console lexik:jwt:generate-keypair --no-interaction --skip-if-exists
       - run: php bin/console doctrine:migrations:migrate --no-interaction --env=test
@@ -82,6 +101,7 @@ jobs:
           name: backend-junit
           path: backend/var/test-results/junit.xml
           if-no-files-found: warn
+    timeout-minutes: 5
 
   lint-frontend:
     runs-on: ubuntu-latest
@@ -101,7 +121,6 @@ jobs:
       - run: npm run check:api
 
   test-frontend:
-    needs: lint-frontend
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -115,6 +134,7 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
       - run: npm test
+    timeout-minutes: 5
 
   test-report-worker:
     runs-on: ubuntu-latest
@@ -128,6 +148,7 @@ jobs:
           go-version-file: report-worker/go.mod
           cache-dependency-path: report-worker/go.sum
       - run: go test ./...
+    timeout-minutes: 2
 
   test-recovery:
     runs-on: ubuntu-latest
@@ -139,11 +160,13 @@ jobs:
       - run: bash docker/staging/test-backup-age.sh
       - run: bash docker/staging/test-proxy-verification.sh
       - run: bash .github/tests/validate-release.sh
+    timeout-minutes: 5
 
   build:
     if: github.event_name == 'push' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/'))
-    needs: [test-backend, test-frontend, test-report-worker, test-recovery]
+    needs: [lint-backend, test-backend, lint-frontend, test-frontend, test-report-worker, test-recovery]
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     concurrency:
       group: ghcr-publish-${{ github.ref }}
       cancel-in-progress: false

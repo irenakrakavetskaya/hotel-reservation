@@ -2,24 +2,27 @@
 
 This document describes the operational behavior of the Docker Compose environment and application components.
 
+The Compose commands below assume the optional `dc` alias documented in the
+[README](../README.md) and a repository-root working directory.
+
 ## Docker Compose lifecycle
 
 Start the stack:
 
 ```bash
-docker compose -f docker/docker-compose.yml up -d
+dc up -d
 ```
 
 Rebuild images when Dockerfiles, dependency manifests or baked configuration change:
 
 ```bash
-docker compose -f docker/docker-compose.yml up -d --build
+dc up -d --build
 ```
 
 Stop the stack:
 
 ```bash
-docker compose -f docker/docker-compose.yml down
+dc down
 ```
 
 ### Migration service
@@ -52,7 +55,7 @@ Set `REPORT_DB_USER` and `REPORT_DB_PASSWORD` consistently for the migrate servi
 After changing them, rerun:
 
 ```bash
-docker compose -f docker/docker-compose.yml up -d
+dc up -d
 ```
 
 The database provisioning account needs permission to create or alter the reader role and grant access.
@@ -64,7 +67,7 @@ The report worker uses the read-only role.
 Run the on-demand health and metrics check:
 
 ```bash
-docker compose -f docker/docker-compose.yml exec backend \
+dc exec backend \
   php bin/console app:redis:status
 ```
 
@@ -127,7 +130,7 @@ Use this development setup only on a trusted host.
 Inspect collector failures:
 
 ```bash
-docker compose -f docker/docker-compose.yml logs log-collector
+dc logs log-collector
 ```
 
 ## Report processing
@@ -190,21 +193,21 @@ For deployment:
 Backfill inventory:
 
 ```bash
-docker compose -f docker/docker-compose.yml exec backend \
+dc exec backend \
   php bin/console app:inventory:prepopulate --backfill
 ```
 
 Recompute rates:
 
 ```bash
-docker compose -f docker/docker-compose.yml exec backend \
+dc exec backend \
   php bin/console app:rates:recompute
 ```
 
 Seed demo data:
 
 ```bash
-docker compose -f docker/docker-compose.yml exec backend \
+dc exec backend \
   php bin/console app:demo:seed
 ```
 

@@ -4,6 +4,10 @@
 
 For local development, use Docker Compose.
 
+Compose examples below assume the optional `dc` alias documented in the
+[README](../README.md) and should be run from the repository root, even where
+nearby host commands run from a service directory.
+
 For commands executed directly on the host:
 
 - PHP 8.5 or later, but below PHP 9
@@ -16,19 +20,19 @@ For commands executed directly on the host:
 From the repository root, build and start the services:
 
 ```bash
-docker compose -f docker/docker-compose.yml up -d --build
+dc up -d --build
 ```
 
 On subsequent runs:
 
 ```bash
-docker compose -f docker/docker-compose.yml up -d
+dc up -d
 ```
 
 Rebuild after changing Dockerfiles or dependency manifests:
 
 ```bash
-docker compose -f docker/docker-compose.yml up -d --build
+dc up -d --build
 ```
 
 The one-shot `migrate` service:
@@ -53,22 +57,6 @@ Existing running services are not stopped while migrations run. Migrations must 
 | API | http://localhost:8090/v1/ |
 | PostgreSQL | localhost:5432 |
 | Redis | localhost:6379 |
-
-Change the HTTP port:
-
-```bash
-HTTP_PORT=8091 docker compose -f docker/docker-compose.yml up --build
-```
-
-The frontend API URL is supplied at build time and runtime; rebuild when changing `HTTP_PORT` so both configurations stay aligned.
-
-For local HTTP development, use:
-
-```bash
-AUTH_COOKIE_SECURE=false docker compose -f docker/docker-compose.yml up
-```
-
-Set `AUTH_COOKIE_SECURE=true` when serving the frontend over HTTPS.
 
 ## Environment configuration
 
@@ -101,6 +89,24 @@ Important:
 - Do not provide both a complete URL and its raw components.
 - `DATABASE_URL` must be a complete URL, not a string containing Symfony `%parameter%` placeholders.
 
+### Authentication cookie security
+
+The `AUTH_COOKIE_SECURE` environment variable controls whether the authentication cookie includes the `Secure` attribute.
+
+For local development over plain HTTP:
+
+```bash
+AUTH_COOKIE_SECURE=false dc up
+```
+
+When serving the application over HTTPS (including staging and production), set:
+
+```bash
+AUTH_COOKIE_SECURE=true
+```
+
+The `Secure` attribute ensures that browsers send authentication cookies only over HTTPS. Do not disable it in production.
+
 ## Backend development
 
 From `backend/`:
@@ -118,7 +124,7 @@ runtime; run the application in the configured Docker environment.
 Generate JWT keys:
 
 ```bash
-docker compose -f docker/docker-compose.yml exec backend \
+dc exec backend \
   php bin/console lexik:jwt:generate-keypair
 ```
 
@@ -202,7 +208,7 @@ Set `REPORT_DB_USER` and `REPORT_DB_PASSWORD` consistently for the migrate servi
 After changing these values, rerun:
 
 ```bash
-docker compose -f docker/docker-compose.yml up -d
+dc up -d
 ```
 
 The database provisioning account needs permission to create or alter the reader role and grant access.
@@ -212,21 +218,21 @@ The database provisioning account needs permission to create or alter the reader
 Backfill inventory:
 
 ```bash
-docker compose -f docker/docker-compose.yml exec backend \
+dc exec backend \
   php bin/console app:inventory:prepopulate --backfill
 ```
 
 Recompute rates:
 
 ```bash
-docker compose -f docker/docker-compose.yml exec backend \
+dc exec backend \
   php bin/console app:rates:recompute
 ```
 
 ### Demo seed
 
 ```bash
-docker compose -f docker/docker-compose.yml exec backend \
+dc exec backend \
   php bin/console app:demo:seed
 ```
 
@@ -270,7 +276,7 @@ Use `--no-verify` to bypass hooks when necessary.
 ## Stop the application
 
 ```bash
-docker compose -f docker/docker-compose.yml down
+dc down
 ```
 
 ## Contributor guidance

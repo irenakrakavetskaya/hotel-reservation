@@ -66,17 +66,51 @@ authoritative report state over HTTP and reconciles periodically.
 
 The Docker Compose configuration provides the application services and their development dependencies.
 
+### Optional Docker Compose shortcut
+
+To avoid repeating the Compose file path, add this alias to your Bash
+configuration (`~/.bashrc`):
+
+```bash
+alias dc='docker compose -f docker/docker-compose.yml'
+```
+
+Reload the configuration in your current shell:
+
+```bash
+source ~/.bashrc
+```
+
+The optional `dc` alias is available only in shells where it has been
+configured. Run it from the repository root.
+
+Useful commands:
+
+```bash
+dc up -d
+dc down
+dc ps
+dc logs -f
+dc exec backend sh
+```
+
 ### Start the application
 
 Run from the repository root:
 
 ```bash
-docker compose -f docker/docker-compose.yml up -d --build
+dc up -d --build
 ```
 
-Each `docker compose up` runs a one-shot setup service that synchronizes
+Each `dc up` runs a one-shot setup service that synchronizes
 backend dependencies, applies pending database migrations, and provisions the
 report-reader database role before dependent services start.
+
+Without the alias, use the full command:
+
+```bash
+docker compose -f docker/docker-compose.yml up -d --build
+```
 
 ### Application URLs
 
@@ -87,28 +121,19 @@ report-reader database role before dependent services start.
 | PostgreSQL | localhost:5432 |
 | Redis | localhost:6379 |
 
-The HTTP port can be changed using `HTTP_PORT`:
-
-```bash
-HTTP_PORT=8091 docker compose -f docker/docker-compose.yml up -d --build
-```
-
-The frontend API URL is supplied at build time and runtime; rebuild when
-changing `HTTP_PORT` so both configurations stay aligned.
-
 ### Initialize the application
 
 Generate JWT keys:
 
 ```bash
-docker compose -f docker/docker-compose.yml exec backend \
+dc exec backend \
   php bin/console lexik:jwt:generate-keypair
 ```
 
 Populate deterministic demonstration data:
 
 ```bash
-docker compose -f docker/docker-compose.yml exec backend \
+dc exec backend \
   php bin/console app:demo:seed
 ```
 
@@ -124,7 +149,7 @@ These credentials are for local development only; replace or disable them before
 ### Stop the application
 
 ```bash
-docker compose -f docker/docker-compose.yml down
+dc down
 ```
 
 To stop the services without removing persistent volumes, do not add `-v`.
@@ -212,16 +237,6 @@ See:
 - **Design and implementation status**
   - [Implementation Plan](docs/IMPLEMENTATION_PLAN.md) — Domain design,
     invariants, and implemented versus outstanding scope.
-- **Proposals — not implemented**
-  - [AI assistant proposal](docs/ai-assistant.md)
-  - [Frontend state-management proposal](docs/store_plan.md)
-- **Historical plans — not current implementation instructions**
-  - [Admin UI plan](docs/admin_plan.md)
-  - [V1 completion plan](docs/plan-hotelReservationSystem.prompt.md)
-  - [Registration plan](docs/plan-publicUserRegistration.prompt.md)
-  - [Report-worker plan](docs/final-go-plan.md)
-  - [OpenAPI plan](docs/openapi_final.md)
-  - [GitHub deployment plan](docs/github_deploy.md)
 
 ## Development Guidelines
 
