@@ -24,3 +24,12 @@ Thumbs.db
 *.log
 .phpunit.result.cache
 .php-cs-fixer.cache
+
+docs/ai-assistant.md
+docs/admin_plan.md
+docs/coding-agent.md
+docs/final-go-plan.md
+docs/github_deploy.md
+docs/openapi_final.md
+docs/plan-hotelReservationSystem.prompt.md
+docs/plan-publicUserRegistration.prompt.md

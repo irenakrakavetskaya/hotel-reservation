@@ -1,0 +1,13 @@
+#:schema https://developers.openai.com/codex/config-schema.json
+
+# Project-local defaults. Codex loads this file only after the repository is trusted.
+# Keep provider, authentication, and personal model preferences in ~/.codex/config.toml.
+
+approval_policy = "on-request"
+sandbox_mode = "workspace-write"
+allow_login_shell = false
+
+[sandbox_workspace_write]
+# Keep outbound network access disabled by default. Approve a specific network
+# operation or change this setting deliberately when a task requires it.
+network_access = false

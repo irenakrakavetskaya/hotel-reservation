@@ -1,39 +1,126 @@
-#!/usr/bin/env sh
-# Runs backend lint (php-cs-fixer dry run + phpstan) when backend files are staged,
-# and frontend lint + typecheck when frontend files are staged.
-set -eu
+#!/usr/bin/env bash
+# Run project checks for staged files.
+set -euo pipefail
 
 root="$(git rev-parse --show-toplevel)"
+cd "$root"
 
-if git diff --cached --name-only --diff-filter=ACMR | grep -q '^backend/'; then
-    echo "pre-commit: running composer lint..."
-    cd "$root/backend"
-    if command -v php >/dev/null 2>&1 && php -r 'exit(PHP_VERSION_ID >= 80500 && PHP_VERSION_ID < 90000 ? 0 : 1);'; then
-        composer lint
-    else
-        echo "pre-commit: PHP 8.5+ is unavailable on the host; running lint with Docker..."
-        if ! command -v docker >/dev/null 2>&1; then
-            echo "pre-commit: install PHP 8.5+ and Composer, or install and start Docker." >&2
+# Collect staged paths safely. NUL delimiters support spaces, newlines,
+# quotes, and non-ASCII characters in filenames.
+staged_files=()
+
+while IFS= read -r -d '' file; do
+    staged_files+=("$file")
+done < <(
+    git diff --cached \
+        --name-only \
+        --diff-filter=ACMRT \
+        -z
+)
+
+if ((${#staged_files[@]} == 0)); then
+    exit 0
+fi
+
+go_files=()
+backend_changed=false
+frontend_changed=false
+
+for file in "${staged_files[@]}"; do
+    case "$file" in
+        *.go)
+            go_files+=("$file")
+            ;;
+    esac
+
+    case "$file" in
+        backend/*)
+            backend_changed=true
+            ;;
+        frontend/*)
+            frontend_changed=true
+            ;;
+    esac
+done
+
+# ---------------------------------------------------------------------------
+# Go: check formatting of staged file contents.
+# ---------------------------------------------------------------------------
+
+if ((${#go_files[@]} > 0)); then
+    echo "==> Checking staged Go files with gofmt..."
+
+    if ! command -v gofmt >/dev/null 2>&1; then
+        echo "ERROR: gofmt is not installed or not available in PATH." >&2
+        exit 1
+    fi
+
+    for file in "${go_files[@]}"; do
+        if ! diff_output="$(git show ":$file" | gofmt -d)"; then
+            echo "ERROR: Could not check staged Go file: $file" >&2
             exit 1
         fi
-        docker run --rm --user "$(id -u):$(id -g)" \
-            -e HOME=/tmp \
-            --mount "type=bind,src=$root,dst=/workspace" \
-            -w /workspace/backend composer:2 \
-            sh -ec 'php -r "exit(PHP_VERSION_ID >= 80500 && PHP_VERSION_ID < 90000 ? 0 : 1);" || { echo "pre-commit: Composer image needs PHP 8.5+ (below PHP 9)." >&2; exit 1; }; composer lint'
-    fi
+
+        if [[ -n "$diff_output" ]]; then
+            echo "ERROR: Go formatting issues in staged file: $file" >&2
+            printf '%s\n' "$diff_output"
+            exit 1
+        fi
+    done
+
+    echo "Go formatting passed."
 fi
 
-if git diff --cached --name-only --diff-filter=ACMR | grep -q '^frontend/'; then
-    echo "pre-commit: running npm run lint and npm run typecheck..."
-    cd "$root/frontend"
-    # Git GUIs run hooks without a login shell, so nvm-managed node is not on PATH.
-    if ! command -v npm >/dev/null 2>&1 && [ -s "${NVM_DIR:-$HOME/.nvm}/nvm.sh" ]; then
-        export NVM_DIR="${NVM_DIR:-$HOME/.nvm}"
-        . "$NVM_DIR/nvm.sh" >/dev/null 2>&1 || true
-    fi
-    npm run lint && npm run typecheck || {
-        echo "pre-commit: frontend lint/typecheck failed. Fix the issues or bypass with --no-verify." >&2
+# ---------------------------------------------------------------------------
+# Backend: PHP-CS-Fixer and PHPStan.
+# ---------------------------------------------------------------------------
+
+if [[ "$backend_changed" == true ]]; then
+    echo "==> Running backend lint checks..."
+
+    php_cs_fixer="$root/backend/vendor/bin/php-cs-fixer"
+    phpstan="$root/backend/vendor/bin/phpstan"
+
+    if [[ ! -x "$php_cs_fixer" ]]; then
+        echo "ERROR: PHP-CS-Fixer not found. Run Composer install in backend/." >&2
         exit 1
-    }
+    fi
+
+    if [[ ! -x "$phpstan" ]]; then
+        echo "ERROR: PHPStan not found. Run Composer install in backend/." >&2
+        exit 1
+    fi
+
+    (
+        cd "$root/backend"
+
+        "$php_cs_fixer" fix --dry-run --diff
+        "$phpstan" analyse --memory-limit=1G
+    )
+
+    echo "Backend lint checks passed."
 fi
+
+# ---------------------------------------------------------------------------
+# Frontend: ESLint and TypeScript type-check.
+# ---------------------------------------------------------------------------
+
+if [[ "$frontend_changed" == true ]]; then
+    echo "==> Running frontend lint and type-check..."
+
+    if [[ ! -x "$root/frontend/node_modules/.bin/eslint" ]]; then
+        echo "ERROR: ESLint not found. Run npm install in frontend/." >&2
+        exit 1
+    fi
+
+    (
+        cd "$root/frontend"
+
+        npm run lint
+        npm run typecheck
+    )
+
+    echo "Frontend lint and type-check passed."
+fi
+
+echo "All applicable pre-commit checks passed."

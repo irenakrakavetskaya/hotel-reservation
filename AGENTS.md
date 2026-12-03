@@ -1,139 +1,122 @@
-# Hotel Reservation System — Project Guide
+# Hotel Reservation System — Shared Agent Guide
 
-This file is the shared, always-on guide for coding agents in this repository. Keep it accurate; update it when architecture decisions or verified commands change.
+This is the shared project guide for Claude Code, GitHub Copilot, and OpenAI Codex. Keep project facts and non-negotiable invariants here; keep tool-specific configuration in each tool's native directory.
 
-## What this is
+## Project at a glance
 
-A multi-hotel chain reservation platform: customers browse hotels/rooms, book rooms, and cancel; staff manage hotel/room inventory. Core hard problems: **no double-booking under concurrency**, **10% overbooking allowance**, **date-based dynamic pricing**, **idempotent reservation writes**.
+A multi-hotel reservation platform. Customers browse hotels and room types, create and cancel reservations; staff manage hotels, rooms, inventory, users, and reports. The critical correctness requirements are concurrency-safe booking, a database-enforced 10% overbooking ceiling, date-based pricing, and idempotent reservation writes.
 
-## Stack
-
-| Layer | Tech |
+| Area | Technology |
 |---|---|
-| Backend API | Symfony 8+ (PHP `^8.5`) |
+| Backend | Symfony 8+, PHP `^8.5`, Doctrine ORM/DBAL |
 | Database | PostgreSQL 18+ |
-| Cache / inventory fast-path | Redis |
-| Frontend | Next.js 16 |
-| Report worker | Go, RabbitMQ |
-| Deployment | Docker + GitLab CI and GitHub Actions |
+| Cache / fast path | Redis |
+| Frontend | Next.js 16, React 19, TypeScript |
+| Report worker | Go (module currently declares Go 1.25.0), RabbitMQ |
+| Runtime / CI | Docker Compose, GitLab CI, GitHub Actions |
 
-## Services (logical, may start as modules in one Symfony app — see `docs/IMPLEMENTATION_PLAN.md` Phase 0 for the monolith-first decision)
+The backend is a Symfony modular monolith, not a set of independently deployed microservices. Reservation and inventory writes deliberately share one PostgreSQL database and transaction.
 
-- **Hotel Service** — hotel/room CRUD, static-ish data, cacheable.
-- **Rate Service** — per-room-type, per-date pricing based on projected occupancy.
-- **Reservation Service** — reservation writes, inventory tracking, cancellations. Owns `room_type_inventory` and `reservation` tables in the same DB (hybrid approach — do not split these into separate databases without a strong reason; cross-DB transactions defeat the constraint-based concurrency guarantee).
-- **Payment Service** — stub/mock for v1 unless a real processor is specified; must move reservation `status` between `pending → paid | rejected`.
-- **Hotel Management Service** — staff-only endpoints layered over Hotel + Reservation services with role checks.
-- **Report Worker** — reads reservation data with a read-only role, generates PDFs, and publishes results to Symfony via RabbitMQ.
+## Repository map
 
-## Non-negotiable invariants
-
-1. **`reservationID` is the idempotency key and the reservation table's primary key.** Never generate it server-side from an auto-increment; it arrives from the client (or a prior "create draft reservation" call) so retries are safe.
-2. **Overbooking ceiling is enforced in the database**, not just application code:
-   `CHECK (total_reserved * 10 <= total_inventory * 11)` (`check_room_count`, exact integer math = floor of 110%; never use `::int` on `* 1.1`, Postgres rounds). The app mirrors it with `RoomTypeInventory::overbookingCeiling()` (`intdiv(inv*11, 10)`). Application-level checks are a fast-fail UX nicety; the constraint is the actual guarantee.
-3. **Inventory writes are row-locked or constraint-protected, never read-then-write-without-protection.** Use `SELECT ... FOR UPDATE` on the date range or rely purely on the CHECK constraint + retry-on-violation. Pick one strategy per `docs/IMPLEMENTATION_PLAN.md` §Concurrency and don't mix both without reason.
-4. **Redis inventory cache is a read accelerator, Postgres is the source of truth.** Cache invalidation/update happens after the DB commit succeeds, never before.
-5. **Dynamic pricing is computed from the Rate Service, cached per (hotel, room type, date), and recomputed on a schedule** — not on every request.
-6. **Reservation holds follow status.** A payment rejection (`pending → rejected`) and a cancellation release inventory exactly once (`ReservationRepository::releaseInventory`); cancelling an already-`rejected` reservation must not release twice.
-7. **Inventory tracks physical rooms.** Room and room-type create/update/delete (including moving a room between types) reconcile today→+730 days of `room_type_inventory` in the same DB transaction via `InventoryReconciler`; a change that would drop capacity below held reservations is rejected with 409 and changes nothing.
-8. **`reservation.user_id` has an FK to `app_user` (`ON DELETE RESTRICT`)**, as do `hotel_id`/`room_type_id`: hotels, room types and users with reservations cannot be deleted (API returns 409).
-
-## Repo layout
-
-```
-/backend            Symfony app
-  /src/Domain/{Hotel,Reservation,Rate,Payment,User}
-  /src/Infrastructure
-  /migrations
-/frontend            Next.js 16 app (App Router): public browse/booking, login/register,
-                     /reservations, /admin; same-origin proxies under app/api/{admin,customer}
-/report-worker       Go worker for asynchronous reservation PDF reports
-/docker              Compose and backend/frontend Dockerfiles
-  docker-compose.yml
-  Dockerfile.backend
-  Dockerfile.frontend
-/.gitlab-ci.yml
-/docs
-  IMPLEMENTATION_PLAN.md
+```text
+backend/                 Symfony application
+  src/Domain/{Hotel,Reservation,Rate,Payment,User}/
+  migrations/
+frontend/                Next.js App Router application
+  app/api/admin/         Same-origin admin API proxy routes
+  app/api/customer/      Same-origin customer API proxy routes
+report-worker/           Go PDF/report worker
+docker/                   Dockerfiles, Compose, proxy and database config
+docs/                     Architecture, implementation, API and operations docs
+.claude/rules/            Detailed Claude-compatible project rules
+.claude/skills/           Claude Code skills
+.github/instructions/     GitHub Copilot path-scoped instructions
+.github/skills/           GitHub Copilot skills
+.agents/skills/           Canonical repository skills for Codex
+.githooks/                Optional local Git hooks
+scripts/ai/               Shared local agent automation
 ```
 
-## Verified commands
+## Non-negotiable domain invariants
 
-- Backend commands require PHP `^8.5` (8.5+ and below 9); check `php -v` in
-  the actual execution environment before running Composer, hooks, or tests.
-  An older host PHP cannot run the upgraded `vendor/` even if Docker uses 8.5.
-- Backend setup: from `backend/`, run `composer install`, generate JWT keys with
-  `php bin/console lexik:jwt:generate-keypair`, then run migrations with
-  `php bin/console doctrine:migrations:migrate`.
-- Backend data jobs: `php bin/console app:inventory:prepopulate --backfill` and
-  `php bin/console app:rates:recompute`.
-- Backend tests: from `backend/`, run `composer test` or `vendor/bin/phpunit`.
-  Coverage: `composer test:coverage` (needs `pcov`, installed in `Dockerfile.backend`; run it in the
-  container with the `*_test` DB command below). Frontend coverage: `npm run test:coverage`.
-- Backend lint and static analysis: from `backend/`, run `composer lint` with
-  compatible PHP. If PHPStan exhausts its default memory limit, run the CI
-  equivalents: `vendor/bin/php-cs-fixer fix --dry-run --diff` and
-  `vendor/bin/phpstan analyse --no-progress --memory-limit=1G`.
-  The pre-commit hook uses a Composer Docker image for backend lint when host
-  PHP is incompatible; pre-push still runs backend tests on the host.
-- OpenAPI: from `backend/`, run `composer openapi:dump` to regenerate the root
-  snapshot and `composer openapi:check` to verify it. From `frontend/`, run
-  `npm run gen:api` and `npm run check:api` for generated TypeScript types.
-  View the docs at `http://localhost:8090/admin/api-doc` (staff/admin login; Swagger **Authorize**
-  needs a JWT from `POST /v1/auth/login`, pasted without the `Bearer ` prefix).
-- Report worker tests: from `report-worker/`, run `go test ./...`.
-- Full local stack: from `docker/`, run `docker compose up`.
-- Frontend checks, from `frontend/`: `npm run lint`, `npm run typecheck`, and
-  `npm test` (Vitest + React Testing Library, tests in `frontend/tests/`; `npm run test:watch` for watch
-  mode). GitLab CI and GitHub Actions run `npm ci` and `npm test`.
+1. **Reservation ID is the idempotency key and primary key.** `reservation.id` is a client-supplied UUID (`reservationID` at the API boundary), never an auto-generated database/Doctrine ID. A retry uses the same ID.
+2. **The database enforces the overbooking ceiling.** The exact constraint is:
 
-## Local Test Environment
+   ```sql
+   CONSTRAINT check_room_count
+   CHECK (total_reserved * 10 <= total_inventory * 11)
+   ```
 
-- Backend cache and logs live in `backend/var/`. Container commands may leave files owned by UID 82,
-  preventing host-run tests from writing there.
-- Backend integration tests use PostgreSQL `hotel_reservations_test`. Apply migrations to it
-  independently; its migration history is separate from runtime app data.
+   This is integer arithmetic and represents a floor-rounded 110% ceiling. Do not replace it with floating-point `total_inventory * 1.1` or a cast of a floating-point result. The application mirrors it with `RoomTypeInventory::overbookingCeiling()` using `intdiv($inventory * 11, 10)`. PostgreSQL is the final guarantee; an application pre-check alone is not sufficient.
+3. **Reservation creation is one transaction.** Insert the reservation with `ON CONFLICT (id) DO NOTHING` first. If the insert conflicts, return the existing reservation and do not increment inventory. Otherwise update every stay-night inventory row in the same transaction. Reject a partial date-window update; a constraint violation rolls the transaction back.
+4. **Cancellation/rejection releases inventory exactly once.** Keep status transition and inventory decrement in the same transaction. A repeated cancellation or a transition from an already-released state must not decrement again.
+5. **Inventory writes are protected.** Never implement an unprotected read-then-write. Preserve the database constraint and the transaction pattern described in `docs/IMPLEMENTATION_PLAN.md` §3. Do not introduce `SELECT ... FOR UPDATE` as a replacement without checking the documented concurrency design and measuring the need.
+6. **Redis is not the source of truth.** PostgreSQL is authoritative. Invalidate/update cache only after the database transaction commits successfully.
+7. **Inventory represents physical room capacity by room type and date.** Creating, changing, deleting, or moving physical rooms reconciles the inventory horizon through `InventoryReconciler` in the same database transaction. Reject changes that would put held reservations above available capacity; do not partially apply them.
+8. **Foreign keys protect reservation ownership.** A user, hotel, or room type referenced by reservations cannot be deleted in a way that leaves orphaned reservations. Preserve the documented `ON DELETE RESTRICT` behavior and map conflicts to the API's domain error response.
+9. **Money is stored as integer minor units (cents).** Do not use floating-point arithmetic for persisted prices or totals.
+10. **Report state is owned by Symfony.** The Go worker processes report jobs and communicates through RabbitMQ; it must not become an independent writer of Symfony report state.
 
-Backend integration tests must run against a `*_test` database (they truncate tables).
-In Docker, run from `docker/`: `docker compose exec -T -u root -e DATABASE_URL='postgresql://hotel:hotel@postgres:5432/hotel_reservations_test?serverVersion=18&charset=utf8' -e APP_ENV=test backend sh -c 'unset APP_DB_USER APP_DB_PASSWORD APP_DB_NAME; cd /app && php bin/console doctrine:migrations:migrate -n && vendor/bin/phpunit; status=$?; chown -R $(stat -c %u:%g /app/src) /app/var || exit $?; exit "$status"'`
-(backend is mounted at `/app`; the `chown` keeps host-side `composer test`/lint working).
-Tests requiring JWT signing need test keys matching `JWT_PASSPHRASE`; use
-isolated test keys rather than replacing existing local keys. Set
-`TEST_REDIS_URL` to an isolated Redis instance to exercise Redis integration.
-The backend image excludes tests and the local `.env`, so standalone image tests
-need the test sources, test environment variables, and test autoloading supplied.
+## Frontend security and booking invariants
 
-For local backend prerequisites and API notes, read [README.md](README.md).
-For the data model, API contract, concurrency design, and testing priorities, read
-[docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md).
+- The access token is stored in an **HttpOnly cookie**. Never pass the JWT to a Client Component, browser storage, logs, URLs, or client-visible props.
+- Browser mutations go to same-origin Next.js route handlers: customer routes under `frontend/app/api/customer/` and admin routes under `frontend/app/api/admin/`. The server-side handler reads the HttpOnly cookie and attaches the Bearer token to the upstream API request. Preserve the existing allow-lists for paths and methods.
+- Server-side page reads may use the server API wrapper. Do not create ad-hoc browser requests directly to the Symfony API that bypass the proxy/auth boundary.
+- The booking idempotency key is persisted per stay in `sessionStorage` by `lib/reservation-key.ts`. Retries for the same stay reuse it; clear it only after a definitive response. Do not create a new key just because a request timed out or the network failed.
+- The Rooms input is bounded by inventory. `maxOccupancy` is the maximum number of guests per room, not a cap on the number of rooms.
+- Frontend role checks improve navigation and UX; Symfony authorization, voters, and access control remain the security boundary.
 
-## Agent workflow
+## Tool-specific guidance and skills
 
-- Before backend changes, read `.claude/rules/backend-symfony.md`; before frontend
-  changes, read `.claude/rules/frontend-nextjs.md`.
-- Before report worker changes, read `.claude/rules/report-worker-go.md`.
-- For reservation or inventory changes, also read `.claude/skills/reservation-domain/SKILL.md`.
-- For a new `/v1` endpoint, read `.claude/skills/api-scaffold/SKILL.md`.
-- Read `.claude/rules/git-and-ci.md` before changing migrations, reservation writes,
-  or CI configuration.
-- Keep controllers thin and preserve domain ownership under
-  `backend/src/Domain/{Hotel,Reservation,Rate,Payment,User}`.
-- Ask before adding a dependency to `backend/composer.json` or the future frontend
-  `package.json`.
-- For PHP upgrades, align Composer's requirement and lock metadata, Docker,
-  CI, and docs; build the image and verify all required extensions and Composer
-  platform requirements on the actual runtime. Check whether extensions are
-  already built in before installing them: the PHP 8.5 FPM image supplies
-  OPcache, and reinstalling it caused a build failure.
+- **Backend Symfony changes:** read `.claude/rules/backend-symfony.md`.
+- **Frontend changes:** read `.claude/rules/frontend-nextjs.md`.
+- **Git, migrations, Docker, and CI changes:** read `.github/instructions/git-ci.instructions.md` and the relevant CI/deployment docs.
+- **Reservation/inventory work:** read the `reservation-domain` skill before changing the write path. Codex discovers it from `.agents/skills/reservation-domain/SKILL.md`; Claude Code and Copilot copies are maintained under `.claude/skills/` and `.github/skills/`.
+- **Reduced-principles workflow:** apply `ub-mode` only when requested or when the selected skill is relevant. Codex discovers `.agents/skills/ub-mode/SKILL.md`.
+- **New `/v1` endpoint:** also read `.claude/skills/api-scaffold/SKILL.md` and the API/OpenAPI docs.
+- **Report worker changes:** read `.claude/rules/report-worker-go.md` and the report-worker docs.
 
-## When working in this repo, Claude should
+Do not assume that one assistant automatically reads another assistant's configuration directory. `AGENTS.md` is the shared baseline; each tool's native instruction and skill files provide discovery and specialization.
 
-- Never weaken the overbooking CHECK constraint or the reservation-ID-as-PK idempotency pattern to "make a test pass."
-- Preserve one-way migration history for shared database constraints; add a new
-  migration instead of editing an applied migration.
-- Prefer constraint-protected writes: client-supplied reservation ID, DB `CHECK` for the ceiling, FKs with explicit delete behaviour. Map DB violations to domain exceptions → 409 in `DomainExceptionListener`.
-- Frontend: the JWT lives in an HttpOnly cookie and must never reach client components. Customer mutations go through `frontend/app/api/customer/[...path]` (allow-listed paths/methods) and admin through `app/api/admin`; use `customerApi`/`hotelApi` in `lib/api.ts`, not ad hoc `fetch`.
-- Frontend booking: the idempotency key is persisted per stay in `sessionStorage` (`lib/reservation-key.ts`) so a reload/retry reuses it; clear it only after a definitive response. The Rooms input is bounded by inventory only — `maxOccupancy` is guests per room, not a room cap.
-- Backend changes that touch the reservation write path need the concurrency test (`ReservationConcurrencyTest`, including fractional-ceiling cases) updated; new endpoints need WebTestCase functional tests.
-- Keep changes focused and validate with the narrowest relevant command before
-  widening the test scope.
+## Verified commands and environment requirements
+
+Run commands from the indicated directory. Check the actual runtime version first; a host PHP older than 8.5 cannot run this project's Composer dependencies even if Docker uses PHP 8.5.
+
+| Task | Command |
+|---|---|
+| Backend setup | From `backend/`: `composer install` |
+| Backend lint + static analysis | From `backend/`: `composer lint` |
+| Backend tests | From `backend/`: `composer test` |
+| Backend OpenAPI snapshot | From `backend/`: `composer openapi:dump` then `composer openapi:check` |
+| Frontend checks | From `frontend/`: `npm run lint`, `npm run typecheck`, `npm test` |
+| Frontend API types | From `frontend/`: `npm run gen:api` then `npm run check:api` |
+| Report worker tests | From `report-worker/`: `go test ./...` |
+| Local stack | From `docker/`: `docker compose up` |
+
+Backend initial setup: from `backend/`, run `composer install`, generate JWT keys with `php bin/console lexik:jwt:generate-keypair`, then apply migrations with `php bin/console doctrine:migrations:migrate`. Backend data jobs include `php bin/console app:inventory:prepopulate --backfill` and `php bin/console app:rates:recompute`.
+
+Backend integration tests use the isolated `hotel_reservations_test` database and truncate tables. Never point them at the development or production database. In Docker, from `docker/`, run:
+
+```sh
+docker compose exec -T -u root \
+  -e DATABASE_URL='postgresql://hotel:hotel@postgres:5432/hotel_reservations_test?serverVersion=18&charset=utf8' \
+  -e APP_ENV=test backend sh -c 'unset APP_DB_USER APP_DB_PASSWORD APP_DB_NAME; cd /app && php bin/console doctrine:migrations:migrate -n && vendor/bin/phpunit; status=$?; chown -R $(stat -c %u:%g /app/src) /app/var || exit $?; exit "$status"'
+```
+
+This applies migrations to the test database before running PHPUnit and restores host ownership of the mounted `var/` directory. Tests requiring JWT signing need isolated test keys matching `JWT_PASSPHRASE`; do not overwrite local development keys. Use an isolated `TEST_REDIS_URL` when exercising Redis integration tests.
+
+After changing a route, DTO, or OpenAPI attribute, regenerate the root `openapi.json`, run `composer openapi:check`, and regenerate/check frontend types. After changing a migration, test it against a disposable/test database; never use production data for migration experiments.
+
+## Agent operating rules
+
+- Inspect the existing implementation and tests before editing. Follow the established domain/module boundaries and naming conventions.
+- Make the smallest coherent change. Prefer behavior-level tests and reproduce a bug before fixing it when practical.
+- Run the narrowest relevant checks, then broaden the test scope when the change affects shared behavior. Report exactly what ran and what did not.
+- Do not claim a check passed unless it actually ran and succeeded. Distinguish skipped checks from passing checks.
+- Ask before adding or upgrading dependencies in Composer, npm, or Go module files.
+- Do not expose secrets. Never read, print, copy, or commit real `.env` files, private keys, tokens, credentials, production dumps, or user data unless the user explicitly asks for a narrowly scoped operation that requires it. Use redacted examples.
+- Do not edit an already-applied/shared migration; add a new migration. Do not rewrite generated files by hand.
+- Do not commit, push, create tags/releases, deploy, or modify remote GitHub/GitLab state unless the user explicitly asks. A request to implement code is not implicit permission to publish it.
+- Ask before destructive operations, broad cleanup, database resets, or commands that may discard user changes.
+- Preserve unrelated working-tree changes. Never reset, stash, checkout, or clean user work without explicit approval.

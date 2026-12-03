@@ -1,25 +1,42 @@
 #!/usr/bin/env sh
-# Runs the backend and frontend test suites before pushing. Requires the test database
-# (hotel_reservations_test) to be reachable, e.g. `docker compose up postgres`.
+# Runs backend and frontend tests before pushing.
+# Backend tests require PHP ^8.5, Composer dependencies, and the isolated
+# hotel_reservations_test database. Never point this hook at a dev/prod database.
 set -eu
 
 root="$(git rev-parse --show-toplevel)"
 
-echo "pre-push: running composer test..."
-cd "$root/backend"
-composer test || {
-    echo "pre-push: composer test failed. Fix the tests or bypass with --no-verify." >&2
+if ! command -v php >/dev/null 2>&1 ||
+    ! php -r 'exit(PHP_VERSION_ID >= 80500 && PHP_VERSION_ID < 90000 ? 0 : 1);'; then
+    echo "pre-push: PHP ^8.5 is required for host backend tests." >&2
+    echo "pre-push: use the documented Docker test command, then push only after it passes." >&2
+    exit 1
+fi
+if ! command -v composer >/dev/null 2>&1; then
+    echo "pre-push: Composer is required for backend tests." >&2
+    exit 1
+fi
+
+if ! command -v npm >/dev/null 2>&1 && [ -s "${NVM_DIR:-$HOME/.nvm}/nvm.sh" ]; then
+    export NVM_DIR="${NVM_DIR:-$HOME/.nvm}"
+    # shellcheck disable=SC1090
+    . "$NVM_DIR/nvm.sh" >/dev/null 2>&1 || true
+fi
+if ! command -v npm >/dev/null 2>&1; then
+    echo "pre-push: npm/Node.js is unavailable. Install the project's Node.js runtime." >&2
+    exit 1
+fi
+
+echo "pre-push: running backend tests against the configured test environment..."
+(cd "$root/backend" && composer test) || {
+    echo "pre-push: backend tests failed. Fix the tests before pushing." >&2
     exit 1
 }
 
-echo "pre-push: running npm test..."
-cd "$root/frontend"
-# Git GUIs run hooks without a login shell, so nvm-managed node is not on PATH.
-if ! command -v npm >/dev/null 2>&1 && [ -s "${NVM_DIR:-$HOME/.nvm}/nvm.sh" ]; then
-    export NVM_DIR="${NVM_DIR:-$HOME/.nvm}"
-    . "$NVM_DIR/nvm.sh" >/dev/null 2>&1 || true
-fi
-npm test || {
-    echo "pre-push: npm test failed. Fix the tests or bypass with --no-verify." >&2
+echo "pre-push: running frontend tests..."
+(cd "$root/frontend" && npm test) || {
+    echo "pre-push: frontend tests failed. Fix the tests before pushing." >&2
     exit 1
 }
+
+echo "pre-push: backend and frontend tests passed."

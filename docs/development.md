@@ -265,7 +265,7 @@ The hooks perform the following checks:
 | `pre-commit` | Frontend `npm run lint` and `npm run typecheck` when frontend files are staged |
 | `pre-push` | `composer test` and `npm test` |
 
-Backend commands require PHP 8.5 or later (below PHP 9) and installed Composer dependencies.
+Backend commands require PHP 8.5 or later and installed Composer dependencies.
 
 If host PHP is incompatible, `pre-commit` runs backend lint in a Composer Docker container. Docker must be running.
 

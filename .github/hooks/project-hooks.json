@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "hooks": {
+    "postToolUse": [
+      {
+        "type": "command",
+        "bash": "python3 scripts/ai/format_and_check.py",
+        "powershell": "python scripts/ai/format_and_check.py",
+        "cwd": ".",
+        "timeoutSec": 60
+      }
+    ]
+  }
+}

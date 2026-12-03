@@ -1,10 +1,45 @@
-# Rules — Git & CI
 
-- **Migrations are one-way in shared branches.** Once a migration touching `room_type_inventory` or `reservation` is merged, don't edit it — write a new migration. These tables carry the correctness guarantees; a rewritten migration on a shared branch can silently drop the CHECK constraint for anyone who already ran it.
-- **Every PR touching the reservation write path must include or update the concurrency test** described in `docs/IMPLEMENTATION_PLAN.md` §9. CI should fail if that test file is untouched while `src/Domain/Reservation/**` changed — flag this to the user if it isn't automated yet.
-- **`.gitlab-ci.yml` stage order**: `lint → test → build → deploy`. Don't reorder to put `build` before `test` even for speed — a broken build reaching the registry is worse than a slower pipeline.
-- **Deploy stage is manual-gated for production** (`when: manual` in GitLab CI syntax) until there's an agreed rollback story.
-- **OpenAPI snapshot gate**: the lint stage runs `composer openapi:check`; the committed root `openapi.json` and `frontend/lib/openapi.d.ts` must be regenerated in the same change as any API contract change.
-- **Docker vendor volume**: `backend_vendor` is a named volume shadowing the image's `/app/vendor` and is not refreshed on rebuild. The `migrate` service runs `composer install` as root (`COMPOSER_ALLOW_SUPERUSER=1`) then re-chowns `var/cache` and `var/log` to `www-data`; keep that when editing `docker/docker-compose.yml`. A "Class ... not found" after adding a bundle means the volume is stale: rerun `docker compose run --rm --no-deps migrate`.
-- **Line endings**: `AGENTS.md` and `backend/composer.json` are CRLF; use `git -c core.whitespace=cr-at-eol diff --check` to avoid false whitespace errors.
-- **Commit messages**: action-verb-led, one logical change per commit (matches the maintainer's existing writing preference — apply it to commit messages too, not just prose).
+# Rules — Git, migrations, Docker, and CI
+
+Read the root `AGENTS.md` first. These instructions apply to Git hooks, migrations, reservation write-path tests, Docker configuration, and either CI system. GitLab CI and GitHub Actions have different syntax and execution semantics; do not transfer rules between them blindly.
+
+## Safe repository operations
+
+- Preserve staged, unstaged, and untracked work. Do not reset, stash, checkout, clean, or overwrite unrelated changes without explicit approval.
+- Do not commit, push, tag, create releases, or deploy unless the user explicitly asks.
+- Local hooks are convenience checks, not a security boundary or substitute for CI. They can be bypassed; CI must independently enforce required checks.
+- Configure `core.hooksPath` only in the current clone and only when requested: `git config core.hooksPath .githooks`. Do not change global Git configuration.
+
+## Migrations and database invariants
+
+- Applied/shared migrations are immutable. Add a new migration to correct a schema change.
+- Preserve `check_room_count` exactly: `CHECK (total_reserved * 10 <= total_inventory * 11)`. If a migration drops or replaces it, recreate the exact constraint in that migration. Unrelated migrations need not repeat it.
+- Verify the resulting schema and test migrations against a disposable/test database. A text search for the constraint name is not proof of correctness.
+- Reservation writes must retain the documented idempotency/transaction pattern and concurrency tests. Update or explicitly justify not updating tests, including fractional 110% ceiling cases.
+- Never run integration tests against development or production databases. Backend integration tests use `hotel_reservations_test` and truncate data.
+
+## GitLab CI
+
+- Preserve the agreed `.gitlab-ci.yml` stage order: `lint → test → build → deploy`, unless the user explicitly approves an architecture change.
+- Keep production deployment manually gated until the rollback/recovery procedure is agreed and implemented.
+- Preserve the OpenAPI snapshot gate: API contract changes regenerate/check root `openapi.json` and frontend `lib/openapi.d.ts` in the same change.
+
+## GitHub Actions
+
+- Preserve explicit job dependencies so image publication cannot start before required lint/test jobs succeed. Use `needs` deliberately; GitLab stage ordering does not apply to GitHub Actions.
+- Keep image tags, digests, release artifacts, and deployment provenance consistent with release/recovery docs. Do not invent mutable tags or claim an image is deployable without verifying its digest and source commit.
+- Do not add production deployment automation or secrets handling beyond documented workflows without explicit approval and a reviewed recovery path.
+
+## Docker and local runtime
+
+- The `backend_vendor` named volume can shadow `/app/vendor` from the image and is not automatically refreshed by an image rebuild. Preserve the `migrate` service's Composer install and ownership repair when editing `docker/docker-compose.yml`.
+- If a Composer package/bundle is missing inside a running container, verify whether the named volume is stale; follow documented `docker compose run --rm --no-deps migrate` recovery rather than hiding the problem in application code.
+- Keep test database configuration isolated. Do not run destructive migrations or delete volumes from a user's existing stack without confirmation.
+- Keep secrets out of Compose files, Docker build args, workflow logs, and committed examples.
+
+## Hooks, formatting, and whitespace
+
+- Shared post-edit formatting must run `gofmt` on every touched `.go` file anywhere in the repository, not only under `report-worker/`. Pre-commit checks staged Go files with `gofmt -d`.
+- PHP and frontend formatters must use the repository's installed local binaries; do not invoke `npx` in a way that can download a missing package implicitly.
+- Hooks should fail clearly when a required check cannot run, but must not claim CI equivalence. Report the commands actually run.
+- Preserve existing line endings in files not intentionally edited. Use `git diff --check`; for known CRLF files, `git -c core.whitespace=cr-at-eol diff --check` avoids false positives without normalizing unrelated files.

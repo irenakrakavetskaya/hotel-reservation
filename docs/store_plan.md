@@ -1,4 +1,8 @@
-# Redux in the frontend: analysis and plan
+# Proposal (not implemented): Redux in the frontend
+
+> This is an optional state-management proposal, not a description of the
+> current frontend. The application currently uses local component state and
+> server-rendered data; Redux Toolkit and React Redux are not installed.
 
 ## Current state
 - Next.js 16 App Router, no state library. Server Components fetch data (`lib/server-api.ts`); the JWT is in an HttpOnly cookie and read only on the server (`AuthNav`, `lib/session.ts`).

@@ -1,33 +1,70 @@
 ---
 name: reservation-domain
-description: Use this skill whenever writing, reviewing, or modifying code in the Reservation domain of the hotel reservation system — anything touching room_type_inventory, the reservation table, the POST/DELETE /v1/reservations endpoints, overbooking limits, or double-booking/idempotency concerns. Also use it when the user asks to "add a reservation feature," "fix a booking bug," "change the overbooking percentage," or reviews a PR touching inventory or booking logic. This skill encodes the concurrency-safety pattern this project depends on — always check it before touching this code, even for what looks like a small change.
+description: Use whenever implementing, reviewing, or modifying Reservation or Inventory behavior: room_type_inventory, reservation writes, POST/DELETE /v1/reservations, cancellations, overbooking, concurrency, retries, or idempotency. Apply before even a small change to this critical path.
 ---
 
 # Reservation Domain Skill
 
-This project's core correctness guarantee — no double-booking, bounded overbooking — depends on getting three things right together. Do not implement or modify reservation/inventory code without applying all three.
+The system's booking guarantee depends on the idempotency key, a single transaction, and the PostgreSQL constraint working together. Read `AGENTS.md` and sections 1 and 3 of `docs/IMPLEMENTATION_PLAN.md` before changing this path.
 
-## The three-part pattern
+## Required write pattern
 
-1. **Idempotency key = primary key.** `reservation.id` is a client-supplied UUID, never server-generated. Every write path is `INSERT ... ON CONFLICT (id) DO NOTHING`, and a conflict means "return the existing reservation," not "error."
-2. **DB CHECK constraint is the real guarantee.** `total_reserved <= total_inventory * 1.1` lives on the table itself. Application-level availability checks before the write are a UX nicety (fail fast, show a nice error) — they are never sufficient on their own, because two concurrent requests can both pass the check before either commits.
-3. **Constraint violations are caught and translated**, not allowed to surface as 500s. Catch the driver-level check-violation exception in the repository/service layer and raise a domain exception (`InsufficientInventoryException` or similar) that the controller maps to `409 Conflict`.
+### Create reservation
 
-## When adding a new reservation-related feature
+1. Validate the client-supplied `reservationID` as a UUID at the API boundary. It is the `reservation.id` primary key and idempotency key; never generate a replacement on the server for a retry.
+2. Begin one PostgreSQL transaction.
+3. Insert the reservation first using `INSERT ... ON CONFLICT (id) DO NOTHING`.
+4. If the insert affected zero rows, fetch and return the existing reservation. Do not update inventory for this retry.
+5. If inserted, increment `room_type_inventory.total_reserved` for every night in `[start_date, end_date)` in the same transaction.
+6. Require the update to affect exactly the number of stay nights. A partial window is an error; roll back the entire transaction, including the reservation insert.
+7. Let the database constraint reject any over-limit row. Translate the check-constraint violation into the domain error/HTTP `409 Conflict` used by the API.
 
-Ask, in order:
-1. Does this change touch `room_type_inventory` or `reservation` writes? If yes, the transaction must include both the inventory update and the reservation insert/update in one DB transaction — never two separate transactions with logic in between.
-2. Does this change the overbooking percentage or add a new constraint? Update the migration, the CHECK constraint, `CLAUDE.md`, and `docs/IMPLEMENTATION_PLAN.md` together — these must never drift from each other.
-3. Does this add a new way to create/modify a reservation (e.g., a staff-side "book for customer" endpoint)? It must go through the same transactional helper/service as the customer-facing path — do not duplicate the transaction logic inline in a new controller.
+### Exact overbooking rule
 
-## Red flags to stop and flag to the user
+The database guarantee is the integer-safe constraint:
 
-- A read-then-write pattern for inventory with no DB constraint backing it up.
-- Any reservation ID generated with `AUTO_INCREMENT` / Doctrine `GeneratedValue`.
-- A migration that alters `room_type_inventory` without including or preserving `check_room_count`.
-- Business logic that "checks availability" and treats that check as sufficient, without the write itself being constraint-protected.
-- Splitting inventory and reservation writes across two services/databases (breaks the single-transaction guarantee) — see `CLAUDE.md` for why this project deliberately keeps them together.
+```sql
+CHECK (total_reserved * 10 <= total_inventory * 11)
+```
 
-## Reference
+It represents a floor-rounded 110% ceiling. The matching application calculation is:
 
-Full design rationale: `docs/IMPLEMENTATION_PLAN.md`, sections 1 ("Data model"), 3 ("Concurrency & idempotency"), and 9 ("Testing priorities"). The concurrency test described there (parallel requests against a nearly-full room type) is the acceptance test for any change to this domain — run or update it before calling a reservation-path change done.
+```php
+intdiv($inventory * 11, 10)
+```
+
+Do not use `total_inventory * 1.1`, float casts, or a read-then-write availability check as the safety mechanism. Application checks may provide an early user-friendly response, but only the database constraint and transaction protect against concurrent requests.
+
+### Cancel or reject
+
+- Change reservation state and decrement inventory in the same transaction.
+- Release inventory only on the first transition that owns the hold. A repeated cancellation or a rejection after inventory was already released must not decrement again.
+- Check the affected date-row count and fail atomically if the expected inventory rows are missing.
+
+## Design constraints
+
+- Reservation and inventory stay in one database and one transaction.
+- Do not replace the CHECK-based concurrency design with `SELECT ... FOR UPDATE` without an explicit architecture decision and evidence that locking is needed.
+- Preserve half-open stay dates: check-in is included; checkout is excluded.
+- Physical-room and room-type changes use `InventoryReconciler` in the same database transaction. Reject capacity reductions that would invalidate held reservations.
+- Redis is a cache, not a lock or source of truth. Cache invalidation/update occurs after commit.
+- Preserve foreign keys and delete restrictions for referenced users, hotels, and room types.
+- Persist monetary values as integer cents.
+
+## Migrations
+
+- Never rewrite an applied/shared migration.
+- A migration that drops or replaces `check_room_count` must recreate the exact integer-safe constraint. An unrelated migration does not need to repeat it.
+- Verify the resulting database schema and migration behavior; a grep for the constraint name is not enough.
+- Keep the implementation guide and tests aligned if the actual invariant changes. Do not update `CLAUDE.md` as a source of truth; shared project invariants live in `AGENTS.md`.
+
+## Tests required before calling the change complete
+
+- Idempotent retry: same UUID returns the existing reservation and does not increment inventory twice.
+- Concurrent bookings at and around the 110% boundary, including fractional inventory cases.
+- Constraint violation is translated to the expected domain error/409, not a 500.
+- Partial inventory window causes full rollback.
+- Cancellation/rejection releases inventory exactly once.
+- Reservation write-path changes update the existing concurrency test suite (including `ReservationConcurrencyTest`) and relevant functional tests.
+
+Run the narrow tests first, then the backend test suite from `backend/` with PHP `^8.5`. Report any test you could not run; do not claim success based on static inspection alone.

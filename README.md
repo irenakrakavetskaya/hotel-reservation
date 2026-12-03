@@ -255,6 +255,14 @@ See:
 
 ## Development Guidelines
 
-Before modifying the codebase, review the applicable instructions in `.claude/rules/`.
+The repository supports **Claude Code, GitHub Copilot, and OpenAI Codex** through a shared project guide and tool-specific instructions. All agents must follow the same architecture, security requirements, reservation/inventory invariants, and verification rules.
 
-For reservation-domain changes, also read `.claude/skills/reservation-domain/SKILL.md`.
+- **Shared guidance:** [`AGENTS.md`](AGENTS.md) is the common source of project context, invariants, commands, and agent safety rules.
+- **Claude Code:** [`CLAUDE.md`](CLAUDE.md) is the entry point; `.claude/rules/` contains backend, frontend, Git/CI, and Go-worker rules; `.claude/skills/` contains specialized workflows.
+- **GitHub Copilot:** [`.github/copilot-instructions.md`](.github/copilot-instructions.md) provides always-on guidance, while `.github/instructions/` provides path-specific rules and `.github/skills/` provides reusable skills.
+- **OpenAI Codex:** `AGENTS.md`, `.agents/skills/`, and `.codex/config.toml` provide project instructions, skills, and local approval/sandbox defaults.
+- **Shared automation:** `scripts/ai/format_and_check.py` formats edited PHP, JS/TS, and Go files when the relevant local tools are installed. Go formatting applies to every touched `.go` file in the repository, not only `report-worker/`.
+- **Optional Git hooks:** `.githooks/` provides staged-file checks before commit and backend/frontend tests before push. Enable them for this clone with `git config core.hooksPath .githooks`.
+- **Pre-commit review:** The shared `pre-commit-review` skill is maintained in `.agents/skills/pre-commit-review/` and synchronized to `.claude/skills/` and `.github/skills/` with `bash scripts/ai/sync_skills.sh`. Run `/pre-commit-review` in GitHub Copilot Chat or Claude Code to review staged, unstaged, and untracked changes. In Codex, ask it to use the `pre-commit-review` skill. The review is read-only and complements—not replaces—formatters, tests, Git hooks, and CI.
+
+Read [AI-assisted development](docs/ai-coding.md) for the complete setup, instruction and skill layout, hook behavior, workflows, and safety requirements. Local hooks are convenience checks; GitLab CI and GitHub Actions remain authoritative.

@@ -2,19 +2,47 @@
 applyTo: "backend/**"
 ---
 
-# Rules — Backend (Symfony)
+# Backend — Symfony 8 / PHP 8.5+
 
-- **Domain-Driven layout.** New code goes in `src/Domain/{Hotel,Reservation,Rate,Payment}/...`. Don't add controllers directly to a flat `src/Controller` — each domain owns its own controllers, entities, repositories, and services.
-- **Doctrine entities mirror the schema in `docs/IMPLEMENTATION_PLAN.md` §1 exactly.** If a migration changes a column, update the entity and the plan doc in the same change.
-- **Never bypass the `check_room_count` CHECK constraint.** If a migration touches `room_type_inventory`, the constraint must be present in the same migration. Catch `Doctrine\DBAL\Exception\CheckConstraintViolationException` (or the underlying `UniqueConstraintViolationException`/driver exception, whichever Doctrine version surfaces) in the repository and convert it to a domain-level `InsufficientInventoryException` → 409.
-- **`reservation.id` is always client-supplied.** Never annotate it `#[ORM\GeneratedValue]`. Validate it's a well-formed UUID at the controller boundary before it reaches the repository.
-- **Reservation writes use `INSERT ... ON CONFLICT (id) DO NOTHING` semantics.** In Doctrine, this typically means dropping to a native query / `Connection::executeStatement` for the insert rather than `EntityManager::persist()`, since Doctrine's unit-of-work doesn't natively express upsert-with-ignore. Wrap it in an explicit transaction with the inventory update.
-- **Staff-only endpoints use voters or declarative role attributes**, not inline role checks in controllers. Use a voter (`#[IsGranted('HOTEL_EDIT', subject: 'hotel')]` style) when the decision depends on the subject (e.g. reservation ownership, `UserManagementVoter`); plain role gates on staff-only CRUD may use `#[IsGranted('ROLE_STAFF')]` as the hotel/room/room-type controllers do. Keep authorization logic testable and out of controller bodies.
-- **Public endpoints are allow-listed in `security.yaml` `access_control`; everything else under `^/v1` defaults to `ROLE_USER`.** Keep public patterns anchored (e.g. `^/v1/hotels(/|$)`), and extend `RouteAuthorizationMatrixTest` whenever a protected write route is added.
-- **Auth abuse protection:** login is throttled by the firewall's `login_throttling`; `POST /v1/auth/register` uses the `register` rate limiter. Tests use the persistent `cache.rate_limiter_test` pool (cleared in `AuthThrottlingTest`) because the array cache resets between requests.
-- **No business logic in controllers.** Controllers: deserialize request → call a domain service → serialize response. Validation and orchestration live in services.
-- **Money/prices**: store as integer minor units (cents) in the DB, never floats. Convert at the API boundary only if the contract requires decimal strings.
-- **Every new endpoint gets a PHPUnit functional test** hitting the actual route (WebTestCase), not just a unit test of the service.
-- **Static analysis**: code must pass `phpstan` at the project's configured level before being considered done — don't suppress errors with `@phpstan-ignore` unless there's a comment explaining why. Check vendor signatures before using named arguments on framework classes (e.g. `MessageDecodingFailedException` in Symfony 8 has no custom constructor).
-- **OpenAPI (Nelmio + swagger-php).** Every `/v1` operation needs `#[OA\...]` attributes. Public routes (allow-listed in `security.yaml`) must declare `security: []`, otherwise the global bearer default applies; protected routes document 401/403. Docs UI is staff-only at `/v1/admin/api-doc`; its Twig template overrides live in `templates/bundles/NelmioApiDocBundle/` and must keep the request interceptor restricted to same-origin `/v1` + the schema URL, `credentials: 'omit'`, and `persistAuthorization: false`. After changing any route, DTO or attribute, run `composer openapi:dump` (writes root `openapi.json`) and `composer openapi:check`, then regenerate frontend types. `ApiDocumentationTest` asserts every operation has a `security` key and doc 401/403 responses are `no-store`.
-- **Composer on the host** lacks `ext-amqp`: use `--ignore-platform-req=ext-amqp` (as `Dockerfile.backend` does). Twig/`symfony/twig-bundle` is a runtime (non-dev) dependency because the docs UI renders in prod.
+Read the root `AGENTS.md` first. This file adds backend-specific guidance.
+
+## Architecture and domain ownership
+
+- Preserve the Symfony modular-monolith boundaries under `src/Domain/{Hotel,Reservation,Rate,Payment,User}`. Keep controllers, application/domain services, repositories, entities, and DTOs with their owning domain.
+- Keep controllers thin: deserialize/validate, delegate to an application service, and create the response. Put orchestration and business rules in services; persistence-specific behavior belongs in repositories.
+- Reservation and inventory writes remain in the same PostgreSQL database and transaction. Do not split this correctness path across services or databases.
+- Follow existing dependency-injection and Symfony conventions. Do not add a package, bundle, or architectural abstraction without a concrete reason and user approval.
+
+## Reservation and inventory
+
+- `reservation.id` is a client-supplied UUID and the idempotency key. Never add Doctrine `GeneratedValue` or replace it with an auto-increment ID.
+- Preserve the documented write order: insert with `ON CONFLICT (id) DO NOTHING`; if no row was inserted, return the existing reservation without incrementing inventory; otherwise update every stay-night inventory row in the same transaction.
+- The exact database rule is `CHECK (total_reserved * 10 <= total_inventory * 11)` under `check_room_count`. Do not use floating-point `1.1`, casts from floats, or an application-only pre-check as the concurrency guarantee.
+- If a migration drops or replaces `check_room_count`, recreate the exact integer-safe constraint in that migration. An unrelated migration does not need to redefine it. Verify the resulting schema; grepping the migration source is insufficient.
+- Stay dates are half-open: `[start_date, end_date)`. Require the inventory update to affect exactly the expected number of nights; otherwise roll back the entire transaction.
+- Cancellation and payment rejection release inventory exactly once, in the same transaction as the state transition.
+- Translate actual DBAL/driver constraint exceptions into established domain exceptions and HTTP `409 Conflict`. Check installed Doctrine DBAL behavior rather than assuming a particular exception wrapper.
+- Keep `RoomTypeInventory::overbookingCeiling()` consistent with SQL: `intdiv($inventory * 11, 10)`. Preserve fractional-ceiling tests.
+- Do not replace the documented constraint-protected concurrency design with `SELECT ... FOR UPDATE` without an explicit architecture decision.
+
+## Doctrine, schema, security, and API
+
+- Keep entities/mappings consistent with the actual schema and `docs/IMPLEMENTATION_PLAN.md`. Update durable architecture/API decisions in docs; do not mechanically edit docs for implementation-only refactors.
+- Shared/applied migrations are immutable. Add a new migration to correct a deployed/shared schema.
+- Preserve `ON DELETE RESTRICT` for users, hotels, and room types referenced by reservations.
+- Use integer minor units for money; do not persist or compare monetary values using PHP floats.
+- Public `/v1` routes must be explicitly allow-listed with anchored `security.yaml` patterns. Everything else remains protected. Extend `RouteAuthorizationMatrixTest` when routes or authorization change.
+- Use voters for subject-dependent permissions; role attributes are appropriate for simple staff-only gates. Keep authorization logic out of controller bodies.
+- Preserve login throttling and registration rate limiting, including their cache pools and tests.
+- Every new `/v1` operation needs OpenAPI attributes. Public operations explicitly declare `security: []` when a global bearer scheme is configured; protected operations document relevant 401/403 responses.
+- After route, DTO, serializer, or OpenAPI changes: from `backend/`, run `composer openapi:dump` and `composer openapi:check`; then from `frontend/`, run `npm run gen:api` and `npm run check:api`. Review generated diffs; do not hand-edit `openapi.json` or `frontend/lib/openapi.d.ts`.
+- Preserve the API docs UI's staff-only access and same-origin request restrictions. Do not expose credentials to browser code or persist Swagger authorization state.
+
+## Verification
+
+- Every new endpoint needs a functional `WebTestCase` for the real route, security, serialization, and response contract.
+- Reservation write-path changes need idempotency, concurrency, partial-window rollback, and exactly-once release tests, including fractional 110% boundaries.
+- Keep PHPStan clean at the configured level. Do not suppress errors without a specific code comment explaining why.
+- Check installed vendor signatures before using framework constructor/named arguments.
+- Run `composer lint` and `composer test` from `backend/` with PHP `^8.5`. If host PHP is incompatible, use the project's supported Docker environment; do not weaken Composer platform requirements.
+- The host may lack `ext-amqp`; use the documented Composer platform workaround only for dependency-management commands that need it. Do not conceal runtime extension failures in the actual container.

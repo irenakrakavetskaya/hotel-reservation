@@ -105,23 +105,6 @@ Every time you are asked to make a change follow:
 * The test calls the code the way its user does and checks the result that user would see.
 * If the test would still pass when every function returned nothing, throw it out.
 
-## Crapper
-
-* Use the crapper tool
-* Reduce each function under  CRAP 10 by splitting it, by testing it, or both.
-* Consider whether case statements are worth reducing.
-
-## Dryer
-
-* Use the dryer tool to eliminate duplication that rank 0.8 or above.
-
-## Mutator
-
-* Use the mutator tool
-* Cover the uncovered.
-* Kill the survivors.
-* Delete dead code.
-
 ## Refactoring
 
 * Pin what the code does.
@@ -132,7 +115,7 @@ Every time you are asked to make a change follow:
 
 ## Keep a Log
 
-* Keep a log of every action you take and the reason you took it.
+* Record meaningful decisions, important commands, and validation results.
 * Report that log upon completion.
 
 ## Guard the Context Window
@@ -146,7 +129,8 @@ Every time you are asked to make a change follow:
 * Uncommitted work waits for a decision.
 
 ## Commit and Push
-
-* Commit often, in small ordered commits.
-* Each commit says why, what changed, and how you proved it.
-* Push to the main line at the end.
+- Do not commit or push unless the user explicitly requests it.
+- Keep changes organized into small, reviewable units.
+- When asked to commit, use an action-verb-led message explaining the change.
+- Include the required Co-authored-by trailer.
+- Never push directly to the main line without explicit authorization.

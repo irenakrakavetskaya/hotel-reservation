@@ -1,14 +1,12 @@
 # Claude Code entry point
 
-Use [AGENTS.md](AGENTS.md) as the canonical project guide. It contains the current
-architecture, verified commands, domain-specific customization links, and invariants.
+@AGENTS.md
 
-Detailed design belongs in [docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md);
-layer-specific behavior belongs in `.claude/rules/` and `.claude/skills/`.
+Claude-specific configuration lives in `.claude/`:
 
-Quick reminders (details in AGENTS.md):
+- Read the matching file in `.claude/rules/` before changing backend, frontend, Git/CI, or report-worker code.
+- Read the relevant skill in `.claude/skills/` for API scaffolding,
+  reservation-domain work, or `/ub-mode`.
+- Keep shared project facts and invariants in `AGENTS.md`; do not maintain a second, conflicting copy here.
 
-- Backend tests need the `*_test` DB; follow the Docker and lint guidance in AGENTS.md, including the PHP version check.
-- Frontend: `npm run lint`, `npm run typecheck`, `npm test` from `frontend/`.
-- Never edit applied migrations; add a new one.
-- Nothing is committed unless asked; commit messages are action-verb-led with the Co-authored-by trailer.
+Do not commit, push, create a release, or deploy unless the user explicitly asks. Ask before adding dependencies. Report the checks actually run and any that remain outstanding.
