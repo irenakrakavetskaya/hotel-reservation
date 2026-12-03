@@ -4,7 +4,11 @@ import { getHotels } from '../../lib/server-api';
 
 export const dynamic = 'force-dynamic';
 
-function HotelCard({ hotel }: { hotel: Hotel }) {
+type HotelsPageProps = {
+  searchParams: Promise<{ city?: string | string[]; checkIn?: string | string[]; checkOut?: string | string[] }>;
+};
+
+function HotelCard({ hotel, stayQuery }: { hotel: Hotel; stayQuery: string }) {
   return (
     <article className="hotel-card">
       <div className="hotel-card__topline">
@@ -15,16 +19,23 @@ function HotelCard({ hotel }: { hotel: Hotel }) {
       <p>{hotel.description ?? 'A considered stay with room to settle in.'}</p>
       <div className="hotel-card__footer">
         <span>{hotel.address}</span>
-        <Link href={`/hotels/${hotel.id}`}>View hotel <span aria-hidden="true">-&gt;</span></Link>
+        <Link href={`/hotels/${hotel.id}${stayQuery}`}>View hotel <span aria-hidden="true">-&gt;</span></Link>
       </div>
     </article>
   );
 }
 
-export default async function HotelsPage() {
+export default async function HotelsPage({ searchParams }: HotelsPageProps) {
+  const params = await searchParams;
+  const city = typeof params.city === 'string' ? params.city.trim() : '';
+  const stay = new URLSearchParams();
+  if (typeof params.checkIn === 'string' && params.checkIn) stay.set('checkIn', params.checkIn);
+  if (typeof params.checkOut === 'string' && params.checkOut) stay.set('checkOut', params.checkOut);
+  const stayQuery = stay.size ? `?${stay}` : '';
+
   let hotels: Hotel[];
   try {
-    hotels = await getHotels();
+    hotels = await getHotels(city || undefined);
   } catch (error) {
     if (error instanceof ApiError && error.isUnauthorized) {
       return <ApiErrorState title="Sign-in required" message="Your session does not have permission to browse these hotels." />;
@@ -41,7 +52,12 @@ export default async function HotelsPage() {
       </header>
       {hotels.length > 0 ? (
         <section className="hotel-grid" aria-label="Hotels">
-          {hotels.map((hotel) => <HotelCard key={hotel.id} hotel={hotel} />)}
+          {hotels.map((hotel) => <HotelCard key={hotel.id} hotel={hotel} stayQuery={stayQuery} />)}
+        </section>
+      ) : city ? (
+        <section className="empty-state">
+          <h2>No hotels found in {city}.</h2>
+          <p>Try another city or browse the full catalogue.</p>
         </section>
       ) : (
         <section className="empty-state">

@@ -136,6 +136,14 @@ The frontend reflects role changes at the next login because roles are also incl
 
 ## Hotels and room types
 
+List hotels, optionally filtering by an exact city name:
+
+```http
+GET /v1/hotels?city=Paris
+```
+
+Omit `city` to list all hotels. The database filter is case-sensitive.
+
 Retrieve room types:
 
 ```http

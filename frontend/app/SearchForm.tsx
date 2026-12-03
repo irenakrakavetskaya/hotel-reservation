@@ -30,6 +30,7 @@ export default function SearchForm({ hotels }: SearchFormProps) {
   const router = useRouter();
   const listboxId = useId();
   const [destination, setDestination] = useState('');
+  const [selectedHotel, setSelectedHotel] = useState<HotelOption | null>(null);
   const [checkInInput, setCheckIn] = useState<string | null>(null);
   const [checkOut, setCheckOut] = useState('');
   // Server snapshot is '' so markup matches during hydration; the client then reads the user's local date.
@@ -58,6 +59,7 @@ export default function SearchForm({ hotels }: SearchFormProps) {
 
   function selectSuggestion(hotel: HotelOption) {
     setDestination(hotel.name);
+    setSelectedHotel(hotel);
     setIsOpen(false);
     setActiveIndex(-1);
     setErrors((current) => ({ ...current, destination: undefined }));
@@ -80,13 +82,9 @@ export default function SearchForm({ hotels }: SearchFormProps) {
     }
   }
 
-  function validate(): { errors: FieldErrors; hotel?: HotelOption } {
+  function validate(): FieldErrors {
     const next: FieldErrors = {};
-    const trimmed = destination.trim();
-    const hotel = trimmed ? findHotel(hotels, trimmed) : undefined;
-
-    if (!trimmed) next.destination = 'Enter a destination.';
-    else if (!hotel) next.destination = 'Choose one of our hotels from the suggestions.';
+    if (!destination.trim()) next.destination = 'Enter a destination.';
 
     if (!checkIn) next.checkIn = 'Select a check-in date.';
     else if (today && checkIn < today) next.checkIn = 'Check-in cannot be in the past.';
@@ -94,17 +92,25 @@ export default function SearchForm({ hotels }: SearchFormProps) {
     if (!checkOut) next.checkOut = 'Select a check-out date.';
     else if (checkIn && checkOut <= checkIn) next.checkOut = 'Check-out must be after check-in.';
 
-    return { errors: next, hotel };
+    return next;
   }
 
   function onSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const result = validate();
-    setErrors(result.errors);
-    if (Object.keys(result.errors).length > 0 || !result.hotel) return;
+    const nextErrors = validate();
+    setErrors(nextErrors);
+    if (Object.keys(nextErrors).length > 0) return;
 
     const query = new URLSearchParams({ checkIn, checkOut });
-    router.push(`/hotels/${result.hotel.id}?${query}`);
+    const hotel = selectedHotel ?? findHotel(hotels, destination);
+    if (hotel) {
+      router.push(`/hotels/${hotel.id}?${query}`);
+    } else {
+      const city = destination.trim();
+      const knownCity = hotels.find((option) => option.city.toLowerCase() === city.toLowerCase())?.city;
+      query.set('city', knownCity ?? city);
+      router.push(`/hotels?${query}`);
+    }
   }
 
   return (
@@ -125,6 +131,7 @@ export default function SearchForm({ hotels }: SearchFormProps) {
           value={destination}
           onChange={(event) => {
             setDestination(event.target.value);
+            setSelectedHotel(null);
             setIsOpen(true);
             setActiveIndex(-1);
           }}

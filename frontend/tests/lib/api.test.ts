@@ -1,5 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, apiFetch } from '../../lib/api';
+import { getHotels } from '../../lib/server-api';
+
+const cookieStore = vi.hoisted(() => ({ get: vi.fn() }));
+vi.mock('next/headers', () => ({ cookies: async () => cookieStore }));
 
 function mockFetch(response: Response) {
   const fetchMock = vi.fn().mockImplementation(() => Promise.resolve(response.clone()));
@@ -58,5 +62,25 @@ describe('apiFetch', () => {
   it('handles non-JSON error bodies', async () => {
     mockFetch(new Response('<html>', { status: 500, statusText: 'Server Error', headers: { 'Content-Type': 'text/html' } }));
     await expect(apiFetch('/x')).rejects.toMatchObject({ status: 500, message: 'Server Error' });
+  });
+});
+
+describe('getHotels', () => {
+  it('encodes the city and preserves the authenticated request options', async () => {
+    cookieStore.get.mockReturnValue({ value: 'abc' });
+    const fetchMock = mockFetch(json([]));
+    await getHotels('A & B');
+    const [url, options] = fetchMock.mock.calls[0];
+    expect(url).toMatch(/\/hotels\?city=A\+%26\+B$/);
+    expect(new Headers(options.headers).get('Authorization')).toBe('Bearer abc');
+    expect(options.next).toEqual({ revalidate: 60 });
+  });
+
+  it('requests the unfiltered catalogue without a city', async () => {
+    cookieStore.get.mockReturnValue(undefined);
+    const fetchMock = mockFetch(json([]));
+    await getHotels();
+    expect(fetchMock.mock.calls[0][0]).toMatch(/\/hotels$/);
+    expect(new Headers(fetchMock.mock.calls[0][1].headers).has('Authorization')).toBe(false);
   });
 });

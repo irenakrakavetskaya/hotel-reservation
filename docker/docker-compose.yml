@@ -33,6 +33,7 @@ services:
       APP_ENV: dev
       APP_DEBUG: "1"
       APP_SECRET: ${APP_SECRET:-changeme}
+      DEFAULT_URI: http://localhost:${HTTP_PORT:-8090}
       JWT_PASSPHRASE: ${JWT_PASSPHRASE:-}
       APP_DB_USER: ${POSTGRES_USER:-hotel}
       APP_DB_PASSWORD: ${POSTGRES_PASSWORD:-hotel}
@@ -91,6 +92,7 @@ services:
       APP_ENV: dev
       APP_DEBUG: "1"
       APP_SECRET: ${APP_SECRET:-changeme}
+      DEFAULT_URI: http://localhost:${HTTP_PORT:-8090}
       COMPOSER_ALLOW_SUPERUSER: "1"
       APP_DB_USER: ${POSTGRES_USER:-hotel}
       APP_DB_PASSWORD: ${POSTGRES_PASSWORD:-hotel}
@@ -119,6 +121,7 @@ services:
       APP_ENV: dev
       APP_DEBUG: "1"
       APP_SECRET: ${APP_SECRET:-changeme}
+      DEFAULT_URI: http://localhost:${HTTP_PORT:-8090}
       JWT_PASSPHRASE: ${JWT_PASSPHRASE:-}
       APP_DB_USER: ${POSTGRES_USER:-hotel}
       APP_DB_PASSWORD: ${POSTGRES_PASSWORD:-hotel}
@@ -146,6 +149,7 @@ services:
       APP_ENV: dev
       APP_DEBUG: "1"
       APP_SECRET: ${APP_SECRET:-changeme}
+      DEFAULT_URI: http://localhost:${HTTP_PORT:-8090}
       JWT_PASSPHRASE: ${JWT_PASSPHRASE:-}
       APP_DB_USER: ${POSTGRES_USER:-hotel}
       APP_DB_PASSWORD: ${POSTGRES_PASSWORD:-hotel}
