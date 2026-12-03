@@ -1,6 +1,10 @@
 ---
 name: reservation-domain
-description: Use whenever implementing, reviewing, or modifying Reservation or Inventory behavior: room_type_inventory, reservation writes, POST/DELETE /v1/reservations, cancellations, overbooking, concurrency, retries, or idempotency. Apply before even a small change to this critical path.
+description: >
+  Use whenever implementing, reviewing, or modifying Reservation or Inventory
+  behavior: room_type_inventory, reservation writes, POST/DELETE
+  /v1/reservations, cancellations, overbooking, concurrency, retries, or
+  idempotency. Apply before even a small change to this critical path.
 ---
 
 # Reservation Domain Skill
