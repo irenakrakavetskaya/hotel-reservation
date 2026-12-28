@@ -148,6 +148,15 @@ Make sure `DATABASE_URL` points to the test database before running tests.
 
 The Docker test command is documented in `AGENTS.md`.
 
+The Compose migration service repairs ownership of the development cache and
+logs without changing the test cache. If an earlier container command left the
+test cache owned by `www-data`, restore ownership from the repository root:
+
+```bash
+docker compose -f docker/docker-compose.yml exec -T -u root backend \
+  chown -R "$(id -u):$(id -g)" /app/var/cache/test
+```
+
 The Redis integration test requires `TEST_REDIS_URL` pointing to an isolated Redis instance. It is skipped when the variable is unset. The test uses unique keys and does not flush Redis.
 
 ## Frontend development

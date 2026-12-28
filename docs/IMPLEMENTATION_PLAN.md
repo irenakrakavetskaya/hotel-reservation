@@ -333,9 +333,9 @@ listed in [Current implementation status](#current-implementation-status).
   cannot be demoted, plain users get 403/404 on `/admin` and the proxy.
 
 Run backend tests against the **test** database only (they truncate tables):
-`APP_ENV=test` with `DATABASE_URL` pointing at `hotel_reservations_test`. If
-tests run in the container, remove the www-data-owned `var/cache/test`
-afterwards, or host-side `composer test` (used by the pre-push hook) fails.
+`APP_ENV=test` with `DATABASE_URL` pointing at `hotel_reservations_test`. Use
+the Docker test command in `AGENTS.md` to restore host ownership of generated
+files after container tests.
 
 ## Inventory sync on room changes
 

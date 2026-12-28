@@ -88,6 +88,8 @@ The check is on-demand; it does not provide automatic alerts or historical graph
 
 Redis also supports rate limiting and scheduler state. Cache generations are incremented atomically. Inventory invalidation happens after committed changes, so rolled-back room changes do not publish uncommitted inventory.
 
+If the scheduler reports a checkpoint-save failure, inspect recent scheduler and Redis logs and check Redis connectivity and capacity before restarting the consumer. Do not flush Redis or delete the scheduler checkpoint to silence the error: the checkpoint controls catch-up of missed jobs.
+
 ## Logs
 
 Compose copies service output to:
@@ -117,7 +119,7 @@ Defaults:
 
 Set `LOG_MAX_BYTES` to a positive byte limit to change the rotation threshold.
 
-A single oversized line can exceed the limit. On collector restart, Docker's retained service logs are replayed, so some lines can appear more than once.
+A single oversized line can exceed the limit. The collector starts at the end of Docker's retained logs, so it does not replay old entries on restart. Messages produced while the collector is stopped are not copied to the file; they remain available through Docker while retained.
 
 Logs may contain sensitive data. Restrict access and do not commit or share them.
 

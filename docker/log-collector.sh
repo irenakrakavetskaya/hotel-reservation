@@ -33,7 +33,7 @@ chmod 600 "$file"
 size="$(wc -c < "$file")"
 
 docker compose -p "$project" -f /project/docker-compose.yml logs \
-    --follow --timestamps --no-color |
+    --follow --timestamps --no-color --tail 0 |
 while IFS= read -r line || [ -n "$line" ]; do
     line_size=$((${#line} + 1))
     if [ "$size" -gt 0 ] && [ $((size + line_size)) -gt "$max_bytes" ]; then

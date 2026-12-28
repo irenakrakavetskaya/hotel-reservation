@@ -1,7 +1,8 @@
 'use client';
 
-import { Centrifuge } from 'centrifuge';
-import { type FormEvent, useEffect, useRef, useState } from 'react';
+import { Centrifuge, UnauthorizedError } from 'centrifuge';
+import Link from 'next/link';
+import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError, adminReportApi, type ReservationReport } from '../../lib/api';
 
 const RECONCILE_INTERVAL = 30000;
@@ -28,10 +29,24 @@ export default function ReportsPanel() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [liveUnavailable, setLiveUnavailable] = useState(false);
+  const [sessionExpired, setSessionExpired] = useState(false);
+  const sessionExpiredRef = useRef(false);
+  const clientRef = useRef<Centrifuge | null>(null);
   const reportsRef = useRef<ReservationReport[]>([]);
   const requestRefresh = useRef<() => void>(() => {});
 
+  const expireSession = useCallback(() => {
+    if (sessionExpiredRef.current) return;
+    sessionExpiredRef.current = true;
+    clientRef.current?.disconnect();
+    setSessionExpired(true);
+    setLiveUnavailable(false);
+    setLoading(false);
+    setError(null);
+  }, []);
+
   useEffect(() => {
+    if (sessionExpired) return;
     let active = true;
     let running = false;
     let listPending = false;
@@ -40,7 +55,7 @@ export default function ReportsPanel() {
     async function reconcile() {
       if (running) return;
       running = true;
-      while (active && (listPending || ids.size > 0)) {
+      while (active && !sessionExpiredRef.current && (listPending || ids.size > 0)) {
         const refreshList = listPending;
         const id = refreshList ? undefined : ids.values().next().value;
         if (refreshList) {
@@ -54,7 +69,7 @@ export default function ReportsPanel() {
             ? await adminReportApi.list()
             : null;
           const report = !latest && id ? await adminReportApi.get(id) : null;
-          if (!active) break;
+          if (!active || sessionExpiredRef.current) break;
           const next = latest ?? (report
             ? reportsRef.current.map((item) => item.id === report.id ? report : item)
             : reportsRef.current);
@@ -62,7 +77,8 @@ export default function ReportsPanel() {
           setReports(next);
           setError(null);
         } catch (cause: unknown) {
-          if (active) setError(errorMessage(cause));
+          if (active && cause instanceof ApiError && cause.isUnauthorized) expireSession();
+          else if (active && !sessionExpiredRef.current) setError(errorMessage(cause));
         } finally {
           if (active) setLoading(false);
         }
@@ -71,6 +87,7 @@ export default function ReportsPanel() {
     }
 
     function queueList() {
+      if (sessionExpiredRef.current) return;
       listPending = true;
       void reconcile();
     }
@@ -79,17 +96,31 @@ export default function ReportsPanel() {
 
     const scheme = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const client = new Centrifuge(`${scheme}//${window.location.host}/connection/websocket`, {
-      getToken: async () => (await adminReportApi.realtimeToken()).token,
+      getToken: async () => {
+        if (sessionExpiredRef.current) throw new UnauthorizedError('Session expired');
+        try {
+          const { token } = await adminReportApi.realtimeToken();
+          if (sessionExpiredRef.current) throw new UnauthorizedError('Session expired');
+          return token;
+        } catch (cause) {
+          if (cause instanceof ApiError && cause.isUnauthorized) {
+            if (active) expireSession();
+            throw new UnauthorizedError('Session expired');
+          }
+          throw cause;
+        }
+      },
     });
+    clientRef.current = client;
     client.on('connected', () => {
-      if (!active) return;
+      if (!active || sessionExpiredRef.current) return;
       setLiveUnavailable(false);
       queueList();
     });
-    client.on('connecting', () => { if (active) setLiveUnavailable(true); });
-    client.on('disconnected', () => { if (active) setLiveUnavailable(true); });
+    client.on('connecting', () => { if (active && !sessionExpiredRef.current) setLiveUnavailable(true); });
+    client.on('disconnected', () => { if (active && !sessionExpiredRef.current) setLiveUnavailable(true); });
     client.on('publication', (context) => {
-      if (!active || context.channel !== REPORT_CHANNEL) return;
+      if (!active || sessionExpiredRef.current || context.channel !== REPORT_CHANNEL) return;
       const id = reportIdFromEvent(context.data as unknown);
       if (!id) return;
       ids.add(id);
@@ -103,11 +134,13 @@ export default function ReportsPanel() {
       requestRefresh.current = () => {};
       window.clearInterval(timer);
       client.disconnect();
+      clientRef.current = null;
     };
-  }, []);
+  }, [expireSession, sessionExpired]);
 
   async function generate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (sessionExpiredRef.current) return;
     setSubmitting(true);
     setError(null);
     try {
@@ -117,7 +150,8 @@ export default function ReportsPanel() {
       setReports(next);
       requestRefresh.current();
     } catch (cause) {
-      setError(errorMessage(cause));
+      if (cause instanceof ApiError && cause.isUnauthorized) expireSession();
+      else if (!sessionExpiredRef.current) setError(errorMessage(cause));
     } finally {
       setSubmitting(false);
     }
@@ -134,36 +168,43 @@ export default function ReportsPanel() {
           To
           <input type="date" value={to} onChange={(event) => setTo(event.target.value)} required />
         </label>
-        <button type="submit" disabled={submitting}>
+        <button type="submit" disabled={submitting || sessionExpired}>
           {submitting ? 'Requesting...' : 'Generate report'}
         </button>
       </form>
 
       {error && <p className="booking-error" role="alert">{error}</p>}
+      {sessionExpired && (
+        <p className="booking-error" role="alert">
+          Your session has expired or you are signed out. <Link href="/login?next=%2Fadmin%2Freports">Sign in again</Link> to continue.
+        </p>
+      )}
       {liveUnavailable && <p role="status">Live updates are unavailable; reports will refresh automatically.</p>}
 
-      <section aria-labelledby="recent-reports-heading">
-        <h2 id="recent-reports-heading">Recent reports</h2>
-        {loading ? <p role="status">Loading reports...</p> : reports.length === 0 ? (
-          <p className="empty-state">No reports yet.</p>
-        ) : (
-          <div className="report-list">
-            {reports.map((report) => (
-              <article className="report-card" key={report.id}>
-                <div>
-                  <h3>{report.from} to {report.to}</h3>
-                  <p>Requested {new Date(report.createdAt).toLocaleString()}</p>
-                  {report.error && <p className="booking-error">{report.error}</p>}
-                </div>
-                <span className={`status-pill status-pill--${report.status}`} role="status">{report.status}</span>
-                {report.status === 'done' && (
-                  <a className="button-link" href={`/api/admin/admin/reports/${report.id}/download`}>Download PDF</a>
-                )}
-              </article>
-            ))}
-          </div>
-        )}
-      </section>
+      {!sessionExpired && (
+        <section aria-labelledby="recent-reports-heading">
+          <h2 id="recent-reports-heading">Recent reports</h2>
+          {loading ? <p role="status">Loading reports...</p> : reports.length === 0 ? (
+            <p className="empty-state">No reports yet.</p>
+          ) : (
+            <div className="report-list">
+              {reports.map((report) => (
+                <article className="report-card" key={report.id}>
+                  <div>
+                    <h3>{report.from} to {report.to}</h3>
+                    <p>Requested {new Date(report.createdAt).toLocaleString()}</p>
+                    {report.error && <p className="booking-error">{report.error}</p>}
+                  </div>
+                  <span className={`status-pill status-pill--${report.status}`} role="status">{report.status}</span>
+                  {report.status === 'done' && (
+                    <a className="button-link" href={`/api/admin/admin/reports/${report.id}/download`}>Download PDF</a>
+                  )}
+                </article>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
     </section>
   );
 }
