@@ -50,7 +50,7 @@ approved scope. Every changed output is previewed and approved separately;
 rejecting a later output does not undo an earlier approved change.
 
 These two operations require the local Unix Docker socket and pre-existing
-`docker_backend`, `postgres:18-alpine`, `redis:7-alpine`, and `node:22-alpine`
+`docker_backend`, `postgres:18-alpine`, `redis:7-alpine`, and `node:26-alpine`
 images as applicable; no images are pulled. They also require the installed
 backend `vendor/` and, for generation, frontend `node_modules/`. Protected
 environment and key files are excluded, and generated files remain subject to

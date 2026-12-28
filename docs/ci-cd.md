@@ -28,9 +28,9 @@ On other branches and merge requests, backend and frontend lint/test jobs are se
 
 ### Frontend checks
 
-- Node.js 22.
+- Node.js 26 LTS.
 - Frontend lint and tests.
-- Frontend Docker image also defaults to Node 22.
+- Frontend Docker image also defaults to Node 26.
 
 ### Docker images
 

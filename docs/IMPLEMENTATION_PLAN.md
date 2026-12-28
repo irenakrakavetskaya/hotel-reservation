@@ -256,7 +256,7 @@ auth, voter, last-admin protection and validation.
 ## 7. Deployment
 
 - `docker/Dockerfile.backend` — multi-stage: Composer dependencies → PHP-FPM runtime; Nginx is a separate reverse-proxy container in the local Compose stack.
-- `docker/Dockerfile.frontend` — multi-stage: `npm ci && npm run build` → Next.js standalone runtime image. The Dockerfile defaults to Node 22, matching CI.
+- `docker/Dockerfile.frontend` — multi-stage: `npm ci && npm run build` → Next.js standalone runtime image. The Dockerfile defaults to Node 26, matching CI.
 - `docker-compose.yml` — `backend`, `frontend`, `scheduler`, `postgres`, `redis`, `nginx` (reverse proxy on `:8090`), for local dev.
   - The `frontend` image is a build, not source-mounted: rebuild with
     `docker compose up -d --build frontend` after frontend changes. The backend

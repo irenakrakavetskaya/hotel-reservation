@@ -12,7 +12,7 @@ For commands executed directly on the host:
 
 - PHP 8.5 or later, but below PHP 9
 - Composer
-- Node.js 22 and npm
+- Node.js 26 LTS and npm
 - Go for report-worker development
 
 ## Start the application

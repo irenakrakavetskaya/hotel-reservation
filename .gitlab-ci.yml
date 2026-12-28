@@ -48,7 +48,7 @@ default:
     - install-php-extensions @composer intl pdo_pgsql zip redis amqp
 
 .node:
-  image: node:22-alpine
+  image: node:26-alpine
   cache:
     key:
       prefix: npm

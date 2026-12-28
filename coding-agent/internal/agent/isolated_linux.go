@@ -510,7 +510,7 @@ func (h *Host) generateAPI(_ emptyArg, inv copilot.ToolInvocation) (any, error) 
 		if err != nil {
 			return err
 		}
-		node, err := d.image(ctx, "node:22-alpine")
+		node, err := d.image(ctx, "node:26-alpine")
 		if err != nil {
 			return err
 		}
