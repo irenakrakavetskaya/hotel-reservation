@@ -6,6 +6,7 @@ namespace App\Domain\Reservation\Controller;
 
 use App\Domain\Reservation\Dto\CreateReservationRequest;
 use App\Domain\Reservation\Dto\ReservationResponse;
+use App\Domain\Reservation\Exception\InvalidReservationStartDateException;
 use App\Domain\Reservation\Exception\ReservationNotFoundException;
 use App\Domain\Reservation\Security\ReservationVoter;
 use App\Domain\Reservation\Service\ReservationService;
@@ -87,7 +88,7 @@ final class ReservationController extends AbstractController
      */
     #[Route('', name: 'reservation_create', methods: ['POST'])]
     #[IsGranted('ROLE_USER')]
-    #[OA\Post(description: 'reservationID is a client-supplied UUID and idempotency key. Reuse it for retries.', security: [['Bearer' => []]])]
+    #[OA\Post(description: 'reservationID is a client-supplied UUID and idempotency key. Reuse it for retries. New reservations must start today or later in the application time zone; existing reservations can be retried after their start date.', security: [['Bearer' => []]])]
     #[OA\RequestBody(required: true, content: new OA\JsonContent(required: ['reservationID', 'hotelID', 'roomTypeID', 'startDate', 'endDate', 'roomCount'], properties: [
         new OA\Property(property: 'reservationID', type: 'string', format: 'uuid'),
         new OA\Property(property: 'hotelID', type: 'integer', minimum: 1),
@@ -105,7 +106,11 @@ final class ReservationController extends AbstractController
         AppUserInterface $user,
     ): JsonResponse {
         $request = $this->parseCreateRequest($httpRequest);
-        $reservation = $this->reservationService->createReservation($request, $user->getId());
+        try {
+            $reservation = $this->reservationService->createReservation($request, $user->getId());
+        } catch (InvalidReservationStartDateException $e) {
+            throw new UnprocessableEntityHttpException($e->getMessage(), $e);
+        }
         $this->denyAccessUnlessGranted(ReservationVoter::VIEW, $reservation);
 
         return $this->json(

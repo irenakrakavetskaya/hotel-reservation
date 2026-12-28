@@ -226,7 +226,7 @@ export interface paths {
         put?: never;
         /**
          * POST /v1/reservations — make a new reservation.
-         * @description reservationID is a client-supplied UUID and idempotency key. Reuse it for retries.
+         * @description reservationID is a client-supplied UUID and idempotency key. Reuse it for retries. New reservations must start today or later in the application time zone; existing reservations can be retried after their start date.
          */
         post: operations["post_reservation_create"];
         delete?: never;

@@ -176,6 +176,10 @@ Reservation creation, history, payment and cancellation require authentication.
 
 The client supplies `reservationID` when creating a reservation and reuses it for retries. It is the reservation primary key and provides idempotency.
 
+For a new reservation, `startDate` must be today or later in the application's
+configured time zone; a past date returns HTTP 422. A retry of an existing
+reservation remains valid after its start date.
+
 ### Reservation history
 
 ```http

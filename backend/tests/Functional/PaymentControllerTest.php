@@ -4,12 +4,19 @@ declare(strict_types=1);
 
 namespace App\Tests\Functional;
 
+use App\Domain\Payment\Service\PaymentService;
+use App\Domain\Reservation\Exception\ReservationCancellationConflictException;
+use App\Domain\Reservation\Repository\RoomTypeInventoryRepository;
 use App\Domain\User\Entity\User;
+use App\Infrastructure\Cache\CacheScopes;
+use App\Infrastructure\Cache\ReadCacheVersionService;
 use Doctrine\DBAL\Connection;
 use Doctrine\ORM\EntityManagerInterface;
 use Lexik\Bundle\JWTAuthenticationBundle\Services\JWTTokenManagerInterface;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
+use Symfony\Component\Cache\Adapter\ArrayAdapter;
+use Symfony\Component\Cache\Adapter\TraceableAdapter;
 use Symfony\Component\PasswordHasher\Hasher\UserPasswordHasherInterface;
 use Symfony\Component\Uid\Uuid;
 
@@ -71,6 +78,96 @@ final class PaymentControllerTest extends WebTestCase
         self::assertSame(0, $this->totalReserved());
     }
 
+    public function testRejectedPaymentInvalidatesWarmedAvailabilityAndBookingCaches(): void
+    {
+        $this->client->disableReboot();
+        self::getContainer()->set('cache.app', new TraceableAdapter(new class extends ArrayAdapter {
+            public function reset(): void {}
+        }));
+        ['userId' => $userId, 'token' => $token] = $this->createAuthenticatedUser('cache-decline@example.com');
+        $start = (new \DateTimeImmutable('today'))->modify('+30 days');
+        $end = $start->modify('+2 days');
+        $reservationId = $this->seedPendingReservation($userId, $start);
+        $connection = self::getContainer()->get(Connection::class);
+        $connection->executeStatement('UPDATE room_type_inventory SET total_inventory = 1');
+        $connection->executeStatement('INSERT INTO room_type_rate (hotel_id, room_type_id, date, price, updated_at) SELECT hotel_id, room_type_id, date, 10000, now() FROM room_type_inventory');
+        $row = $connection->fetchAssociative('SELECT hotel_id, room_type_id FROM reservation WHERE id = ?', [$reservationId]);
+        self::assertIsArray($row);
+        $hotelId = (int) $row['hotel_id'];
+        $roomTypeId = (int) $row['room_type_id'];
+
+        $availabilityUrl = sprintf('/v1/hotels/%d/room-types/%d/availability?startDate=%s&endDate=%s&roomCount=1', $hotelId, $roomTypeId, $start->format('Y-m-d'), $end->format('Y-m-d'));
+        $server = ['HTTP_AUTHORIZATION' => 'Bearer ' . $token, 'CONTENT_TYPE' => 'application/json'];
+        $this->client->request('GET', $availabilityUrl);
+        self::assertResponseIsSuccessful();
+        $before = json_decode((string) $this->client->getResponse()->getContent(), true, flags: JSON_THROW_ON_ERROR);
+        self::assertFalse($before['canBook']);
+        $inventory = self::getContainer()->get(RoomTypeInventoryRepository::class);
+        $versions = self::getContainer()->get(ReadCacheVersionService::class);
+        $scope = CacheScopes::availabilityRead($hotelId, $roomTypeId);
+        self::assertFalse($inventory->hasAvailability($hotelId, $roomTypeId, $start, $end, 1));
+        $version = $versions->getVersion($scope);
+        $payment = json_encode(['reservationID' => $reservationId, 'approved' => false], JSON_THROW_ON_ERROR);
+        $this->client->request('POST', '/v1/payments', server: $server, content: $payment);
+        self::assertResponseStatusCodeSame(200);
+        self::assertSame($version + 1, $versions->getVersion($scope));
+        self::assertTrue($inventory->hasAvailability($hotelId, $roomTypeId, $start, $end, 1));
+        $this->client->request('GET', $availabilityUrl);
+        self::assertResponseIsSuccessful();
+        $after = json_decode((string) $this->client->getResponse()->getContent(), true, flags: JSON_THROW_ON_ERROR);
+        self::assertTrue($after['canBook']);
+
+        $this->client->request('POST', '/v1/reservations', server: $server, content: json_encode([
+            'reservationID' => Uuid::v7()->toRfc4122(),
+            'hotelID' => $hotelId,
+            'roomTypeID' => $roomTypeId,
+            'startDate' => $start->format('Y-m-d'),
+            'endDate' => $end->format('Y-m-d'),
+            'roomCount' => 1,
+        ], JSON_THROW_ON_ERROR));
+        self::assertResponseStatusCodeSame(201);
+        $this->client->request('POST', '/v1/payments', server: $server, content: $payment);
+        self::assertResponseStatusCodeSame(200);
+        self::assertSame(2, $this->totalReserved());
+    }
+
+    public function testApprovedPaymentDoesNotInvalidateAvailability(): void
+    {
+        ['userId' => $userId] = $this->createAuthenticatedUser('cache-approval@example.com');
+        $approvedId = $this->seedPendingReservation($userId);
+        $connection = self::getContainer()->get(Connection::class);
+        $row = $connection->fetchAssociative('SELECT hotel_id, room_type_id FROM reservation WHERE id = ?', [$approvedId]);
+        self::assertIsArray($row);
+        $scope = CacheScopes::availabilityRead((int) $row['hotel_id'], (int) $row['room_type_id']);
+        $versions = self::getContainer()->get(ReadCacheVersionService::class);
+        $payments = self::getContainer()->get(PaymentService::class);
+        $version = $versions->getVersion($scope);
+        $payments->processReservationPayment(Uuid::fromString($approvedId), true);
+        self::assertSame($version, $versions->getVersion($scope));
+    }
+
+    public function testRolledBackRejectionDoesNotInvalidateAvailability(): void
+    {
+        ['userId' => $userId] = $this->createAuthenticatedUser('cache-rollback@example.com');
+        $reservationId = $this->seedPendingReservation($userId);
+        $connection = self::getContainer()->get(Connection::class);
+        $row = $connection->fetchAssociative('SELECT hotel_id, room_type_id FROM reservation WHERE id = ?', [$reservationId]);
+        self::assertIsArray($row);
+        $scope = CacheScopes::availabilityRead((int) $row['hotel_id'], (int) $row['room_type_id']);
+        $versions = self::getContainer()->get(ReadCacheVersionService::class);
+        $payments = self::getContainer()->get(PaymentService::class);
+        $version = $versions->getVersion($scope);
+        $connection->executeStatement("DELETE FROM room_type_inventory WHERE date = '2026-10-02'");
+        try {
+            $payments->processReservationPayment(Uuid::fromString($reservationId), false);
+            self::fail('A partial inventory release must fail.');
+        } catch (ReservationCancellationConflictException) {
+            self::assertSame($version, $versions->getVersion($scope));
+            self::assertSame('pending', $connection->fetchOne('SELECT status FROM reservation WHERE id = ?', [$reservationId]));
+            self::assertSame(1, $this->totalReserved());
+        }
+    }
+
     public function testItRequiresAuthentication(): void
     {
         $client = $this->client;
@@ -125,8 +222,10 @@ final class PaymentControllerTest extends WebTestCase
         ];
     }
 
-    private function seedPendingReservation(int $userId): string
+    private function seedPendingReservation(int $userId, ?\DateTimeImmutable $start = null): string
     {
+        $start ??= new \DateTimeImmutable('2026-10-01');
+        $end = $start->modify('+2 days');
         /** @var Connection $connection */
         $connection = self::getContainer()->get(Connection::class);
 
@@ -162,17 +261,22 @@ final class PaymentControllerTest extends WebTestCase
                 'userId' => $userId,
                 'hotelId' => $hotelId,
                 'roomTypeId' => $roomTypeId,
-                'startDate' => '2026-10-01',
-                'endDate' => '2026-10-03',
+                'startDate' => $start->format('Y-m-d'),
+                'endDate' => $end->format('Y-m-d'),
             ],
         );
 
         $connection->executeStatement(
             <<<'SQL'
                 INSERT INTO room_type_inventory (hotel_id, room_type_id, date, total_inventory, total_reserved, updated_at)
-                VALUES (:hotelId, :roomTypeId, '2026-10-01', 10, 1, now()), (:hotelId, :roomTypeId, '2026-10-02', 10, 1, now())
+                VALUES (:hotelId, :roomTypeId, :firstDate, 10, 1, now()), (:hotelId, :roomTypeId, :secondDate, 10, 1, now())
                 SQL,
-            ['hotelId' => $hotelId, 'roomTypeId' => $roomTypeId],
+            [
+                'hotelId' => $hotelId,
+                'roomTypeId' => $roomTypeId,
+                'firstDate' => $start->format('Y-m-d'),
+                'secondDate' => $start->modify('+1 day')->format('Y-m-d'),
+            ],
         );
 
         return $reservationId;

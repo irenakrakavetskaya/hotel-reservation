@@ -24,10 +24,12 @@ use Symfony\Component\Uid\Uuid;
 final class ReservationControllerTest extends WebTestCase
 {
     private KernelBrowser $client;
+    private \DateTimeImmutable $today;
 
     protected function setUp(): void
     {
         self::ensureKernelShutdown();
+        $this->today = new \DateTimeImmutable('today');
         // The client must be created before the first getContainer() call —
         // WebTestCase::createClient() forbids booting the kernel beforehand.
         $this->client = static::createClient();
@@ -52,8 +54,8 @@ final class ReservationControllerTest extends WebTestCase
                 'reservationID' => $reservationId,
                 'hotelID' => $hotelId,
                 'roomTypeID' => $roomTypeId,
-                'startDate' => '2027-01-01',
-                'endDate' => '2027-01-03',
+                'startDate' => $this->date(30),
+                'endDate' => $this->date(32),
                 'roomCount' => 1,
             ], JSON_THROW_ON_ERROR),
         );
@@ -64,8 +66,8 @@ final class ReservationControllerTest extends WebTestCase
         self::assertSame('pending', $payload['status']);
         self::assertSame(1, $payload['roomCount']);
 
-        self::assertSame(1, $this->totalReservedFor($hotelId, $roomTypeId, '2027-01-01'));
-        self::assertSame(1, $this->totalReservedFor($hotelId, $roomTypeId, '2027-01-02'));
+        self::assertSame(1, $this->totalReservedFor($hotelId, $roomTypeId, $this->date(30)));
+        self::assertSame(1, $this->totalReservedFor($hotelId, $roomTypeId, $this->date(31)));
     }
 
     public function testHalfOpenDateRangeDoesNotHoldTheCheckoutNight(): void
@@ -82,16 +84,16 @@ final class ReservationControllerTest extends WebTestCase
                 'reservationID' => Uuid::v7()->toRfc4122(),
                 'hotelID' => $hotelId,
                 'roomTypeID' => $roomTypeId,
-                'startDate' => '2027-01-01',
-                'endDate' => '2027-01-03',
+                'startDate' => $this->date(30),
+                'endDate' => $this->date(32),
                 'roomCount' => 1,
             ], JSON_THROW_ON_ERROR),
         );
 
         self::assertResponseStatusCodeSame(201);
-        // The checkout date (2027-01-03) is not a booked night — its
+        // The checkout date is not a booked night — its
         // inventory row must be untouched.
-        self::assertSame(0, $this->totalReservedFor($hotelId, $roomTypeId, '2027-01-03'));
+        self::assertSame(0, $this->totalReservedFor($hotelId, $roomTypeId, $this->date(32)));
     }
 
     public function testUserCanCancelTheirOwnReservationAndInventoryIsReleased(): void
@@ -99,7 +101,7 @@ final class ReservationControllerTest extends WebTestCase
         $client = $this->client;
         ['token' => $token, 'userId' => $userId] = $this->createAuthenticatedUser('owner@example.com');
         ['hotelId' => $hotelId, 'roomTypeId' => $roomTypeId] = $this->seedBookableRoomType();
-        $reservationId = $this->seedReservation($userId, $hotelId, $roomTypeId, '2027-01-01', '2027-01-03', 1);
+        $reservationId = $this->seedReservation($userId, $hotelId, $roomTypeId, $this->date(30), $this->date(32), 1);
 
         $client->request(
             'DELETE',
@@ -110,8 +112,8 @@ final class ReservationControllerTest extends WebTestCase
         self::assertResponseStatusCodeSame(200);
         $payload = json_decode((string) $client->getResponse()->getContent(), true, flags: JSON_THROW_ON_ERROR);
         self::assertSame('canceled', $payload['status']);
-        self::assertSame(0, $this->totalReservedFor($hotelId, $roomTypeId, '2027-01-01'));
-        self::assertSame(0, $this->totalReservedFor($hotelId, $roomTypeId, '2027-01-02'));
+        self::assertSame(0, $this->totalReservedFor($hotelId, $roomTypeId, $this->date(30)));
+        self::assertSame(0, $this->totalReservedFor($hotelId, $roomTypeId, $this->date(31)));
     }
 
     public function testCancelingAlreadyCanceledReservationIsIdempotentAndDoesNotDoubleReleaseInventory(): void
@@ -119,7 +121,7 @@ final class ReservationControllerTest extends WebTestCase
         $client = $this->client;
         ['token' => $token, 'userId' => $userId] = $this->createAuthenticatedUser('owner2@example.com');
         ['hotelId' => $hotelId, 'roomTypeId' => $roomTypeId] = $this->seedBookableRoomType();
-        $reservationId = $this->seedReservation($userId, $hotelId, $roomTypeId, '2027-01-01', '2027-01-03', 1);
+        $reservationId = $this->seedReservation($userId, $hotelId, $roomTypeId, $this->date(30), $this->date(32), 1);
 
         $client->request('DELETE', sprintf('/v1/reservations/%s', $reservationId), server: ['HTTP_AUTHORIZATION' => 'Bearer ' . $token]);
         self::assertResponseStatusCodeSame(200);
@@ -128,7 +130,7 @@ final class ReservationControllerTest extends WebTestCase
         self::assertResponseStatusCodeSame(200);
 
         // Only one release should ever have happened, so we can't be below 0.
-        self::assertSame(0, $this->totalReservedFor($hotelId, $roomTypeId, '2027-01-01'));
+        self::assertSame(0, $this->totalReservedFor($hotelId, $roomTypeId, $this->date(30)));
     }
 
     public function testAnotherUserCannotCancelSomeoneElsesReservation(): void
@@ -137,7 +139,7 @@ final class ReservationControllerTest extends WebTestCase
         ['userId' => $ownerId] = $this->createAuthenticatedUser('owner3@example.com');
         ['token' => $otherToken] = $this->createAuthenticatedUser('intruder@example.com');
         ['hotelId' => $hotelId, 'roomTypeId' => $roomTypeId] = $this->seedBookableRoomType();
-        $reservationId = $this->seedReservation($ownerId, $hotelId, $roomTypeId, '2027-01-01', '2027-01-03', 1);
+        $reservationId = $this->seedReservation($ownerId, $hotelId, $roomTypeId, $this->date(30), $this->date(32), 1);
 
         $client->request(
             'DELETE',
@@ -146,7 +148,7 @@ final class ReservationControllerTest extends WebTestCase
         );
 
         self::assertResponseStatusCodeSame(403);
-        self::assertSame(1, $this->totalReservedFor($hotelId, $roomTypeId, '2027-01-01'));
+        self::assertSame(1, $this->totalReservedFor($hotelId, $roomTypeId, $this->date(30)));
     }
 
     public function testAnotherUserCannotViewSomeoneElsesReservation(): void
@@ -155,7 +157,7 @@ final class ReservationControllerTest extends WebTestCase
         ['userId' => $ownerId] = $this->createAuthenticatedUser('owner4@example.com');
         ['token' => $otherToken] = $this->createAuthenticatedUser('intruder2@example.com');
         ['hotelId' => $hotelId, 'roomTypeId' => $roomTypeId] = $this->seedBookableRoomType();
-        $reservationId = $this->seedReservation($ownerId, $hotelId, $roomTypeId, '2027-01-01', '2027-01-03', 1);
+        $reservationId = $this->seedReservation($ownerId, $hotelId, $roomTypeId, $this->date(30), $this->date(32), 1);
 
         $client->request(
             'GET',
@@ -172,7 +174,7 @@ final class ReservationControllerTest extends WebTestCase
         ['userId' => $ownerId] = $this->createAuthenticatedUser('owner5@example.com');
         ['token' => $staffToken] = $this->createAuthenticatedUser('staffer@example.com', ['ROLE_STAFF']);
         ['hotelId' => $hotelId, 'roomTypeId' => $roomTypeId] = $this->seedBookableRoomType();
-        $reservationId = $this->seedReservation($ownerId, $hotelId, $roomTypeId, '2027-01-01', '2027-01-03', 1);
+        $reservationId = $this->seedReservation($ownerId, $hotelId, $roomTypeId, $this->date(30), $this->date(32), 1);
 
         $client->request(
             'DELETE',
@@ -225,8 +227,8 @@ final class ReservationControllerTest extends WebTestCase
                 'reservationID' => 'not-a-uuid',
                 'hotelID' => $hotelId,
                 'roomTypeID' => $roomTypeId,
-                'startDate' => '2027-01-01',
-                'endDate' => '2027-01-03',
+                'startDate' => $this->date(30),
+                'endDate' => $this->date(32),
                 'roomCount' => 1,
             ], JSON_THROW_ON_ERROR),
         );
@@ -255,7 +257,7 @@ final class ReservationControllerTest extends WebTestCase
         // Only seed inventory for the first night of a two-night stay — the
         // pre-population job hasn't reached the second date yet.
         ['hotelId' => $hotelId, 'roomTypeId' => $roomTypeId] = $this->seedBookableRoomType(
-            dates: ['2027-02-01'],
+            dates: [$this->date(60)],
         );
 
         $client->request(
@@ -266,14 +268,14 @@ final class ReservationControllerTest extends WebTestCase
                 'reservationID' => Uuid::v7()->toRfc4122(),
                 'hotelID' => $hotelId,
                 'roomTypeID' => $roomTypeId,
-                'startDate' => '2027-02-01',
-                'endDate' => '2027-02-03',
+                'startDate' => $this->date(60),
+                'endDate' => $this->date(62),
                 'roomCount' => 1,
             ], JSON_THROW_ON_ERROR),
         );
 
         self::assertResponseStatusCodeSame(409);
-        self::assertSame(0, $this->totalReservedFor($hotelId, $roomTypeId, '2027-02-01'));
+        self::assertSame(0, $this->totalReservedFor($hotelId, $roomTypeId, $this->date(60)));
         self::assertSame(0, $this->reservationCount());
     }
 
@@ -295,14 +297,14 @@ final class ReservationControllerTest extends WebTestCase
                 'reservationID' => Uuid::v7()->toRfc4122(),
                 'hotelID' => $hotelId,
                 'roomTypeID' => $roomTypeId,
-                'startDate' => '2027-01-01',
-                'endDate' => '2027-01-02',
+                'startDate' => $this->date(30),
+                'endDate' => $this->date(31),
                 'roomCount' => 1,
             ], JSON_THROW_ON_ERROR),
         );
 
         self::assertResponseStatusCodeSame(409);
-        self::assertSame(11, $this->totalReservedFor($hotelId, $roomTypeId, '2027-01-01'));
+        self::assertSame(11, $this->totalReservedFor($hotelId, $roomTypeId, $this->date(30)));
     }
 
     public function testBookingExactlyUpToTheOverbookingCeilingSucceeds(): void
@@ -324,14 +326,14 @@ final class ReservationControllerTest extends WebTestCase
                 'reservationID' => Uuid::v7()->toRfc4122(),
                 'hotelID' => $hotelId,
                 'roomTypeID' => $roomTypeId,
-                'startDate' => '2027-01-01',
-                'endDate' => '2027-01-02',
+                'startDate' => $this->date(30),
+                'endDate' => $this->date(31),
                 'roomCount' => 1,
             ], JSON_THROW_ON_ERROR),
         );
 
         self::assertResponseStatusCodeSame(201);
-        self::assertSame(11, $this->totalReservedFor($hotelId, $roomTypeId, '2027-01-01'));
+        self::assertSame(11, $this->totalReservedFor($hotelId, $roomTypeId, $this->date(30)));
     }
 
     public function testSequentialIdempotentRetriesReturnTheSameReservationAndIncrementInventoryOnce(): void
@@ -344,8 +346,8 @@ final class ReservationControllerTest extends WebTestCase
             'reservationID' => $reservationId,
             'hotelID' => $hotelId,
             'roomTypeID' => $roomTypeId,
-            'startDate' => '2027-01-01',
-            'endDate' => '2027-01-02',
+            'startDate' => $this->date(30),
+            'endDate' => $this->date(31),
             'roomCount' => 1,
         ], JSON_THROW_ON_ERROR);
 
@@ -361,7 +363,71 @@ final class ReservationControllerTest extends WebTestCase
 
         self::assertSame($first, $second);
         self::assertSame(1, $this->reservationCount());
-        self::assertSame(1, $this->totalReservedFor($hotelId, $roomTypeId, '2027-01-01'));
+        self::assertSame(1, $this->totalReservedFor($hotelId, $roomTypeId, $this->date(30)));
+    }
+
+    public function testNewReservationWithPastStartDateReturns422WithoutWriting(): void
+    {
+        ['token' => $token] = $this->createAuthenticatedUser('past-date@example.com');
+        ['hotelId' => $hotelId, 'roomTypeId' => $roomTypeId] = $this->seedBookableRoomType(dates: [$this->date(-1)]);
+
+        $this->client->request('POST', '/v1/reservations', server: ['HTTP_AUTHORIZATION' => 'Bearer ' . $token, 'HTTP_ACCEPT' => 'application/problem+json'], content: json_encode([
+            'reservationID' => Uuid::v7()->toRfc4122(),
+            'hotelID' => $hotelId,
+            'roomTypeID' => $roomTypeId,
+            'startDate' => $this->date(-1),
+            'endDate' => $this->date(0),
+            'roomCount' => 1,
+        ], JSON_THROW_ON_ERROR));
+
+        self::assertResponseStatusCodeSame(422);
+        $payload = json_decode((string) $this->client->getResponse()->getContent(), true, flags: JSON_THROW_ON_ERROR);
+        self::assertStringContainsString('startDate must be today or later', $payload['detail']);
+        self::assertSame(0, $this->reservationCount());
+        self::assertSame(0, $this->totalReservedFor($hotelId, $roomTypeId, $this->date(-1)));
+    }
+
+    public function testNewReservationCanStartToday(): void
+    {
+        ['token' => $token] = $this->createAuthenticatedUser('today@example.com');
+        ['hotelId' => $hotelId, 'roomTypeId' => $roomTypeId] = $this->seedBookableRoomType(dates: [$this->date(0)]);
+
+        $this->client->request('POST', '/v1/reservations', server: ['HTTP_AUTHORIZATION' => 'Bearer ' . $token], content: json_encode([
+            'reservationID' => Uuid::v7()->toRfc4122(),
+            'hotelID' => $hotelId,
+            'roomTypeID' => $roomTypeId,
+            'startDate' => $this->date(0),
+            'endDate' => $this->date(1),
+            'roomCount' => 1,
+        ], JSON_THROW_ON_ERROR));
+
+        self::assertResponseStatusCodeSame(201);
+        self::assertSame(1, $this->totalReservedFor($hotelId, $roomTypeId, $this->date(0)));
+    }
+
+    public function testPastReservationRetryReturnsExistingResultAndStillEnforcesOwnership(): void
+    {
+        ['token' => $token, 'userId' => $userId] = $this->createAuthenticatedUser('past-retry@example.com');
+        ['token' => $otherToken] = $this->createAuthenticatedUser('past-retry-other@example.com');
+        ['hotelId' => $hotelId, 'roomTypeId' => $roomTypeId] = $this->seedBookableRoomType(dates: [$this->date(-1)]);
+        $reservationId = $this->seedReservation($userId, $hotelId, $roomTypeId, $this->date(-1), $this->date(0), 1);
+        $body = json_encode([
+            'reservationID' => $reservationId,
+            'hotelID' => $hotelId,
+            'roomTypeID' => $roomTypeId,
+            'startDate' => $this->date(-1),
+            'endDate' => $this->date(0),
+            'roomCount' => 1,
+        ], JSON_THROW_ON_ERROR);
+
+        $this->client->request('POST', '/v1/reservations', server: ['HTTP_AUTHORIZATION' => 'Bearer ' . $token], content: $body);
+        self::assertResponseStatusCodeSame(201);
+        $payload = json_decode((string) $this->client->getResponse()->getContent(), true, flags: JSON_THROW_ON_ERROR);
+        self::assertSame($reservationId, $payload['reservationId']);
+        $this->client->request('POST', '/v1/reservations', server: ['HTTP_AUTHORIZATION' => 'Bearer ' . $otherToken], content: $body);
+        self::assertResponseStatusCodeSame(403);
+        self::assertSame(1, $this->reservationCount());
+        self::assertSame(1, $this->totalReservedFor($hotelId, $roomTypeId, $this->date(-1)));
     }
 
     /**
@@ -392,16 +458,16 @@ final class ReservationControllerTest extends WebTestCase
     }
 
     /**
-     * @param list<string> $dates defaults to a two-night window covering
-     *                            2027-01-01 and 2027-01-02
+     * @param list<string>|null $dates defaults to a two-night future window
      *
      * @return array{hotelId: int, roomTypeId: int}
      */
     private function seedBookableRoomType(
-        array $dates = ['2027-01-01', '2027-01-02'],
+        ?array $dates = null,
         int $totalInventory = 10,
         int $totalReserved = 0,
     ): array {
+        $dates ??= [$this->date(30), $this->date(31)];
         /** @var Connection $connection */
         $connection = self::getContainer()->get(Connection::class);
 
@@ -446,6 +512,11 @@ final class ReservationControllerTest extends WebTestCase
         }
 
         return ['hotelId' => $hotelId, 'roomTypeId' => $roomTypeId];
+    }
+
+    private function date(int $daysFromToday): string
+    {
+        return $this->today->modify(sprintf('%+d days', $daysFromToday))->format('Y-m-d');
     }
 
     private function seedReservation(

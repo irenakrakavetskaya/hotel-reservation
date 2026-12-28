@@ -9,6 +9,7 @@ use App\Domain\Reservation\Dto\CreateReservationRequest;
 use App\Domain\Reservation\Entity\Reservation;
 use App\Domain\Reservation\Entity\ReservationStatus;
 use App\Domain\Reservation\Exception\InsufficientInventoryException;
+use App\Domain\Reservation\Exception\InvalidReservationStartDateException;
 use App\Domain\Reservation\Repository\ReservationRepository;
 use App\Domain\Reservation\Repository\RoomTypeInventoryRepository;
 use App\Infrastructure\Cache\CacheScopes;
@@ -45,6 +46,10 @@ final class ReservationService
         $startDate = $request->getStartDate();
         $endDate = $request->getEndDate();
         $roomCount = $request->getRoomCount();
+
+        if ($startDate < new \DateTimeImmutable('today')) {
+            throw new InvalidReservationStartDateException('startDate must be today or later.');
+        }
 
         // Fast-fail UX check only — NOT the correctness guarantee. The
         // check_room_count DB constraint, enforced inside
