@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace App\Domain\Rate\Service;
 
-use App\Domain\Hotel\Entity\RoomType;
 use App\Domain\Hotel\Repository\RoomTypeRepository;
 use App\Domain\Rate\Repository\RoomTypeRateRepository;
 use App\Domain\Reservation\Repository\RoomTypeInventoryRepository;
+use App\Domain\Reservation\Service\InventoryPrepopulationJob;
 use App\Infrastructure\Cache\CacheScopes;
 use App\Infrastructure\Cache\ReadCacheVersionService;
 use Doctrine\ORM\EntityManagerInterface;
@@ -32,7 +32,7 @@ final class RateRecomputeJob
      * (InventoryPrepopulationJob::WINDOW_DAYS) — rates only need to exist
      * as far out as inventory does.
      */
-    private const WINDOW_DAYS = 730;
+    private const WINDOW_DAYS = InventoryPrepopulationJob::WINDOW_DAYS;
 
     public function __construct(
         private readonly RoomTypeRepository $roomTypeRepository,
@@ -47,69 +47,94 @@ final class RateRecomputeJob
     public function run(?\DateTimeImmutable $today = null): void
     {
         $today = $today ?? new \DateTimeImmutable('today');
-        $windowEnd = $today->modify(sprintf('+%d days', self::WINDOW_DAYS));
-
-        /** @var list<RoomType> $roomTypes */
         $roomTypes = $this->roomTypeRepository->findAll();
 
         foreach ($roomTypes as $roomType) {
-            $this->recomputeForRoomType($roomType, $today, $windowEnd);
+            $hotelId = (int) $roomType->getHotel()->getId();
+            $roomTypeId = (int) $roomType->getId();
+            $connection = $this->entityManager->getConnection();
+            $connection->beginTransaction();
+            try {
+                $changed = $this->recomputeForRoomType($hotelId, $roomTypeId, $today, requireComplete: true);
+                $connection->commit();
+            } catch (\Throwable $e) {
+                $connection->rollBack();
+                $this->logger->error(
+                    'Rate recompute failed for room type {roomTypeId}: {message}',
+                    ['roomTypeId' => $roomTypeId, 'message' => $e->getMessage()],
+                );
+                throw $e;
+            }
+
+            if ($changed) {
+                $this->invalidateRates($hotelId, $roomTypeId);
+            }
         }
     }
 
-    private function recomputeForRoomType(RoomType $roomType, \DateTimeImmutable $start, \DateTimeImmutable $end): void
+    public function lockBasePrice(int $hotelId, int $roomTypeId): int
     {
-        $hotelId = $roomType->getHotel()->getId();
-        $roomTypeId = $roomType->getId();
-
-        $availability = $this->inventoryRepository->findAvailability(
-            $hotelId,
-            $roomTypeId,
-            $start,
-            $end->modify('+1 day'),
-        );
-
-        $expectedDays = $start->diff($end)->days + 1;
-        if (count($availability) !== $expectedDays) {
-            // No inventory rows yet for this window — the pre-population
-            // job hasn't reached this room type/date range. Nothing to
-            // price against; skip rather than upserting a rate based on a
-            // fabricated occupancy figure.
-            $this->logger->warning(
-                'Incomplete inventory window for room type {roomTypeId}; skipping rate recompute.',
-                ['roomTypeId' => $roomTypeId],
-            );
-
-            return;
-        }
-
         $connection = $this->entityManager->getConnection();
-        $connection->beginTransaction();
-        $computedRates = [];
-
-        try {
-            foreach ($availability as $date => $day) {
-                $occupancyRate = $day['total_inventory'] > 0
-                    ? $day['total_reserved'] / $day['total_inventory']
-                    : 0.0;
-
-                $price = $this->priceCalculator->calculate($roomType->getBasePrice(), $occupancyRate);
-                $computedRates[$date] = $price;
-
-                $this->rateRepository->upsertRate($hotelId, $roomTypeId, new \DateTimeImmutable($date), $price);
-            }
-
-            $connection->commit();
-            $this->rateRepository->warmRateCache($hotelId, $roomTypeId, $computedRates);
-            $this->cacheVersions->bump(CacheScopes::availabilityRead($hotelId, $roomTypeId));
-        } catch (\Throwable $e) {
-            $connection->rollBack();
-            $this->logger->error(
-                'Rate recompute failed for room type {roomTypeId}: {message}',
-                ['roomTypeId' => $roomTypeId, 'message' => $e->getMessage()],
-            );
-
-            throw $e;
+        if (!$connection->isTransactionActive()) {
+            throw new \LogicException('A transaction is required to lock room-type pricing.');
         }
+
+        $basePrice = $connection->fetchOne(
+            'SELECT base_price FROM room_type WHERE hotel_id = :hotelId AND id = :roomTypeId FOR UPDATE',
+            ['hotelId' => $hotelId, 'roomTypeId' => $roomTypeId],
+        );
+        if (false === $basePrice) {
+            throw new \RuntimeException('Room type not found while recomputing rates.');
+        }
+
+        return (int) $basePrice;
+    }
+
+    public function recomputeForRoomType(
+        int $hotelId,
+        int $roomTypeId,
+        ?\DateTimeImmutable $today = null,
+        bool $requireComplete = false,
+    ): bool {
+        $today ??= new \DateTimeImmutable('today');
+        $end = $today->modify(sprintf('+%d days', self::WINDOW_DAYS + 1));
+        $basePrice = $this->lockBasePrice($hotelId, $roomTypeId);
+        $availability = $this->inventoryRepository->findAvailability($hotelId, $roomTypeId, $today, $end);
+        $expectedDays = self::WINDOW_DAYS + 1;
+        if (count($availability) !== $expectedDays) {
+            $this->logger->warning(
+                'Incomplete inventory window for room type {roomTypeId}: {missingDays} days missing.',
+                ['roomTypeId' => $roomTypeId, 'missingDays' => $expectedDays - count($availability)],
+            );
+            if ($requireComplete) {
+                return false;
+            }
+        }
+
+        foreach ($availability as $date => $day) {
+            $occupancyRate = $day['total_inventory'] > 0
+                ? $day['total_reserved'] / $day['total_inventory']
+                : 0.0;
+            $price = $this->priceCalculator->calculate($basePrice, $occupancyRate);
+            $this->rateRepository->upsertRate($hotelId, $roomTypeId, new \DateTimeImmutable($date), $price);
+        }
+        if (!$requireComplete) {
+            $missingDates = [];
+            for ($date = $today; $date < $end; $date = $date->modify('+1 day')) {
+                $key = $date->format('Y-m-d');
+                if (!isset($availability[$key])) {
+                    $missingDates[] = $key;
+                }
+            }
+            $this->rateRepository->deleteRatesForDates($hotelId, $roomTypeId, $missingDates);
+        }
+
+        return true;
+    }
+
+    public function invalidateRates(int $hotelId, int $roomTypeId): void
+    {
+        $this->cacheVersions->bump(CacheScopes::rateRead($hotelId, $roomTypeId));
+        $this->cacheVersions->bump(CacheScopes::availabilityRead($hotelId, $roomTypeId));
     }
 }

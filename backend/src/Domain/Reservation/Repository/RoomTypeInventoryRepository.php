@@ -7,9 +7,6 @@ namespace App\Domain\Reservation\Repository;
 use App\Domain\Reservation\Entity\RoomTypeInventory;
 use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
 use Doctrine\Persistence\ManagerRegistry;
-use Psr\Cache\CacheItemPoolInterface;
-use App\Infrastructure\Cache\CacheScopes;
-use App\Infrastructure\Cache\ReadCacheVersionService;
 
 /**
  * @extends ServiceEntityRepository<RoomTypeInventory>
@@ -21,11 +18,8 @@ use App\Infrastructure\Cache\ReadCacheVersionService;
  */
 class RoomTypeInventoryRepository extends ServiceEntityRepository
 {
-    public function __construct(
-        ManagerRegistry $registry,
-        private readonly CacheItemPoolInterface $cache,
-        private readonly ReadCacheVersionService $cacheVersions,
-    ) {
+    public function __construct(ManagerRegistry $registry)
+    {
         parent::__construct($registry, RoomTypeInventory::class);
     }
 
@@ -44,7 +38,6 @@ class RoomTypeInventoryRepository extends ServiceEntityRepository
         \DateTimeImmutable $startDate,
         \DateTimeImmutable $endDate,
     ): array {
-        $version = $this->cacheVersions->getVersion(CacheScopes::availabilityRead($hotelId, $roomTypeId));
         $rows = $this->getEntityManager()->getConnection()->fetchAllAssociative(
             <<<'SQL'
                 SELECT date, total_inventory, total_reserved
@@ -65,15 +58,6 @@ class RoomTypeInventoryRepository extends ServiceEntityRepository
 
         $result = [];
         foreach ($rows as $row) {
-            $maxReservable = RoomTypeInventory::overbookingCeiling((int) $row['total_inventory']);
-            $availableRooms = max(0, $maxReservable - (int) $row['total_reserved']);
-            $cacheItem = $this->cache->getItem($this->buildAvailabilityKey($hotelId, $roomTypeId, (string) $row['date'], $version));
-            $cacheItem->set($availableRooms);
-            $cacheItem->expiresAfter(300);
-            if (!$this->cache->save($cacheItem)) {
-                throw new \RuntimeException('Unable to cache room availability.');
-            }
-
             $result[$row['date']] = [
                 'total_inventory' => (int) $row['total_inventory'],
                 'total_reserved' => (int) $row['total_reserved'],
@@ -81,61 +65,6 @@ class RoomTypeInventoryRepository extends ServiceEntityRepository
         }
 
         return $result;
-    }
-
-    /**
-     * Fast-fail availability check for the booking page / booking-page
-     * re-validation (docs/IMPLEMENTATION_PLAN.md §6). This is a UX nicety,
-     * NOT the correctness guarantee — the `check_room_count` DB constraint
-     * is what actually prevents overbooking; this can race and say "yes"
-     * for two concurrent requests, same as the plan's worked example.
-     */
-    public function hasAvailability(
-        int $hotelId,
-        int $roomTypeId,
-        \DateTimeImmutable $startDate,
-        \DateTimeImmutable $endDate,
-        int $roomCount,
-    ): bool {
-        $version = $this->cacheVersions->getVersion(CacheScopes::availabilityRead($hotelId, $roomTypeId));
-        $allDatesCached = true;
-        for ($cursor = $startDate; $cursor < $endDate; $cursor = $cursor->modify('+1 day')) {
-            $date = $cursor->format('Y-m-d');
-            $cacheItem = $this->cache->getItem($this->buildAvailabilityKey($hotelId, $roomTypeId, $date, $version));
-            $cachedValue = $cacheItem->get();
-
-            if (!$cacheItem->isHit() || !is_int($cachedValue)) {
-                $allDatesCached = false;
-                break;
-            }
-
-            if ($cachedValue < $roomCount) {
-                return false;
-            }
-        }
-
-        if ($allDatesCached) {
-            return true;
-        }
-
-        $availability = $this->findAvailability($hotelId, $roomTypeId, $startDate, $endDate);
-
-        $expectedDays = $startDate->diff($endDate)->days;
-        if (count($availability) !== $expectedDays) {
-            // No inventory rows for this range means the pre-population job
-            // hasn't reached these dates yet — treat as unavailable rather
-            // than silently allowing an unbounded booking.
-            return false;
-        }
-
-        foreach ($availability as $day) {
-            $ceiling = RoomTypeInventory::overbookingCeiling((int) $day['total_inventory']);
-            if ($day['total_reserved'] + $roomCount > $ceiling) {
-                return false;
-            }
-        }
-
-        return true;
     }
 
     /**
@@ -197,17 +126,4 @@ class RoomTypeInventoryRepository extends ServiceEntityRepository
 
     }
 
-    public function refreshAvailabilityCacheForRange(
-        int $hotelId,
-        int $roomTypeId,
-        \DateTimeImmutable $startDate,
-        \DateTimeImmutable $endDate,
-    ): void {
-        $this->findAvailability($hotelId, $roomTypeId, $startDate, $endDate);
-    }
-
-    private function buildAvailabilityKey(int $hotelId, int $roomTypeId, string $date, int $version): string
-    {
-        return sprintf('inventory.%d.%d.%s.%d.available', $hotelId, $roomTypeId, $date, $version);
-    }
 }

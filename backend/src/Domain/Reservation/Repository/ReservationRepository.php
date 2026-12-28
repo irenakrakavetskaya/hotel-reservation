@@ -14,6 +14,7 @@ use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\Exception as DbalException;
 use Doctrine\DBAL\Exception\DriverException;
+use Doctrine\DBAL\Exception\ForeignKeyConstraintViolationException;
 use Doctrine\DBAL\LockMode;
 use Doctrine\Persistence\ManagerRegistry;
 use Symfony\Component\Uid\Uuid;
@@ -72,10 +73,12 @@ class ReservationRepository extends ServiceEntityRepository
      * request that would overbook never leaves a stray reservation row
      * behind either.
      *
+     * @param callable(): int $calculateTotalPrice
+     *
      * @throws InsufficientInventoryException if fulfilling this reservation
      *                                         would exceed the 10% overbooking ceiling
      */
-    public function create(Reservation $reservation): Reservation
+    public function create(Reservation $reservation, callable $calculateTotalPrice): Reservation
     {
         $conn = $this->getEntityManager()->getConnection();
         $conn->beginTransaction();
@@ -103,6 +106,11 @@ class ReservationRepository extends ServiceEntityRepository
             );
 
             if (1 === $inserted) {
+                $totalPrice = $calculateTotalPrice();
+                $conn->executeStatement(
+                    'UPDATE reservation SET total_price = :totalPrice WHERE id = :id',
+                    ['totalPrice' => $totalPrice, 'id' => $reservation->getId()->toRfc4122()],
+                );
                 // Newly created — this is the only branch that should ever
                 // touch total_reserved. A retry of an already-processed
                 // reservationID hits 0-rows-affected above and skips this,
@@ -143,7 +151,13 @@ class ReservationRepository extends ServiceEntityRepository
         } catch (DbalException $e) {
             $conn->rollBack();
 
-            if ($e instanceof DriverException && self::SQLSTATE_CHECK_VIOLATION === $e->getSQLState()) {
+            $missingHotelOrRoomType = $e instanceof ForeignKeyConstraintViolationException
+                && false === $conn->fetchOne(
+                    'SELECT 1 WHERE EXISTS (SELECT 1 FROM hotel WHERE id = :hotelId) AND EXISTS (SELECT 1 FROM room_type WHERE id = :roomTypeId)',
+                    ['hotelId' => $reservation->getHotelId(), 'roomTypeId' => $reservation->getRoomTypeId()],
+                );
+
+            if (($e instanceof DriverException && self::SQLSTATE_CHECK_VIOLATION === $e->getSQLState()) || $missingHotelOrRoomType) {
                 throw InsufficientInventoryException::forRequest(
                     $reservation->getHotelId(),
                     $reservation->getRoomTypeId(),

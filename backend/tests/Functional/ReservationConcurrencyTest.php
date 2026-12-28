@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Tests\Functional;
 
+use App\Domain\Reservation\Dto\CreateReservationRequest;
+use App\Domain\Reservation\Service\ReservationService;
 use Doctrine\DBAL\Connection;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
@@ -24,6 +26,7 @@ use Symfony\Component\Uid\Uuid;
 final class ReservationConcurrencyTest extends WebTestCase
 {
     private const WORKER_SCRIPT = __DIR__ . '/Support/concurrent_reservation_worker.php';
+    private const SERVICE_WORKER_SCRIPT = __DIR__ . '/Support/concurrent_reservation_service_worker.php';
 
     protected function setUp(): void
     {
@@ -110,6 +113,127 @@ final class ReservationConcurrencyTest extends WebTestCase
 
         self::assertSame(1, $this->reservationCount());
         self::assertSame(1, $this->totalReservedFor($hotelId, $roomTypeId, '2027-04-01'));
+    }
+
+    #[DataProvider('retryBoundaryProvider')]
+    public function testServiceRetryReturnsConcurrentWinnerBeforeNewBookingChecks(int $retryOffset): void
+    {
+        ['hotelId' => $hotelId, 'roomTypeId' => $roomTypeId] = $this->seedInventory(1, 0);
+        $start = (new \DateTimeImmutable('today'))->modify('+10 days');
+        $this->seedServiceBookingDay($hotelId, $roomTypeId, $start);
+        $id = Uuid::v7()->toRfc4122();
+        $retryStart = $start->modify(sprintf('%+d days', $retryOffset));
+        [$process, $pipes] = $this->startServiceWorker($id, $hotelId, $roomTypeId, $retryStart);
+
+        try {
+            self::assertStringStartsWith('READY:', (string) fgets($pipes[1]));
+            $request = new CreateReservationRequest();
+            $request->reservationId = $id;
+            $request->hotelId = $hotelId;
+            $request->roomTypeId = $roomTypeId;
+            $request->startDate = $start->format('Y-m-d');
+            $request->endDate = $start->modify('+1 day')->format('Y-m-d');
+            $request->roomCount = 1;
+            $winner = self::getContainer()->get(ReservationService::class)->createReservation($request, 1);
+            fwrite($pipes[0], "GO\n");
+            fclose($pipes[0]);
+            $retry = json_decode((string) fgets($pipes[1]), true, flags: JSON_THROW_ON_ERROR);
+            $error = stream_get_contents($pipes[2]);
+            fclose($pipes[1]);
+            fclose($pipes[2]);
+            self::assertSame(0, proc_close($process), (string) $error);
+            self::assertSame($winner->getId()->toRfc4122(), $retry['id']);
+            self::assertSame($winner->getTotalPrice(), $retry['totalPrice']);
+            self::assertSame(1, $this->reservationCount());
+            self::assertSame(1, $this->totalReservedFor($hotelId, $roomTypeId, $start->format('Y-m-d')));
+        } finally {
+            if (is_resource($process)) {
+                proc_terminate($process);
+                proc_close($process);
+            }
+        }
+    }
+
+    /** @return iterable<string, array{int}> */
+    public static function retryBoundaryProvider(): iterable
+    {
+        yield 'sold-out same stay' => [0];
+        yield 'past start date' => [-11];
+        yield 'missing rates' => [20];
+    }
+
+    public function testServiceRetryWaitsForAnUncommittedWinner(): void
+    {
+        ['hotelId' => $hotelId, 'roomTypeId' => $roomTypeId] = $this->seedInventory(1, 0);
+        $start = (new \DateTimeImmutable('today'))->modify('+10 days');
+        $this->seedServiceBookingDay($hotelId, $roomTypeId, $start);
+        $id = Uuid::v7()->toRfc4122();
+        [$process, $pipes] = $this->startServiceWorker($id, $hotelId, $roomTypeId, $start->modify('-11 days'));
+        $connection = self::getContainer()->get(Connection::class);
+
+        try {
+            $ready = (string) fgets($pipes[1]);
+            self::assertStringStartsWith('READY:', $ready);
+            $workerPid = (int) substr($ready, 6);
+            $connection->beginTransaction();
+            $connection->executeStatement(
+                "INSERT INTO reservation (id, user_id, hotel_id, room_type_id, start_date, end_date, room_count, status, total_price, created_at, updated_at) VALUES (:id, 1, :h, :r, :s, :e, 1, 'pending', 10000, now(), now())",
+                ['id' => $id, 'h' => $hotelId, 'r' => $roomTypeId, 's' => $start->format('Y-m-d'), 'e' => $start->modify('+1 day')->format('Y-m-d')],
+            );
+            $connection->executeStatement('UPDATE room_type_inventory SET total_reserved = 1 WHERE room_type_id = :r AND date = :d', ['r' => $roomTypeId, 'd' => $start->format('Y-m-d')]);
+            fwrite($pipes[0], "GO\n");
+            fclose($pipes[0]);
+            $deadline = microtime(true) + 10;
+            do {
+                $connection->executeStatement('SELECT pg_stat_clear_snapshot()');
+                $waiting = (int) $connection->fetchOne("SELECT CASE WHEN wait_event_type = 'Lock' THEN 1 ELSE 0 END FROM pg_stat_activity WHERE pid = :pid", ['pid' => $workerPid]);
+                if (1 === $waiting) {
+                    break;
+                }
+                usleep(10000);
+            } while (microtime(true) < $deadline);
+            self::assertSame(1, $waiting, 'Retry did not wait for the in-flight reservation.');
+            $connection->commit();
+            $retry = json_decode((string) fgets($pipes[1]), true, flags: JSON_THROW_ON_ERROR);
+            $error = stream_get_contents($pipes[2]);
+            fclose($pipes[1]);
+            fclose($pipes[2]);
+            self::assertSame(0, proc_close($process), (string) $error);
+            self::assertSame($id, $retry['id']);
+            self::assertSame(10000, $retry['totalPrice']);
+            self::assertSame(1, $this->reservationCount());
+            self::assertSame(1, $this->totalReservedFor($hotelId, $roomTypeId, $start->format('Y-m-d')));
+        } finally {
+            if ($connection->isTransactionActive()) {
+                $connection->rollBack();
+            }
+            if (is_resource($process)) {
+                proc_terminate($process);
+                proc_close($process);
+            }
+        }
+    }
+
+    /** @return array{resource, array<int, resource>} */
+    private function startServiceWorker(string $id, int $hotelId, int $roomTypeId, \DateTimeImmutable $start): array
+    {
+        $process = proc_open(
+            [\PHP_BINARY, self::SERVICE_WORKER_SCRIPT, $id, (string) $hotelId, (string) $roomTypeId, $start->format('Y-m-d'), $start->modify('+1 day')->format('Y-m-d')],
+            [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+            $pipes,
+        );
+        self::assertIsResource($process);
+        stream_set_timeout($pipes[1], 15);
+
+        return [$process, $pipes];
+    }
+
+    private function seedServiceBookingDay(int $hotelId, int $roomTypeId, \DateTimeImmutable $date): void
+    {
+        $connection = self::getContainer()->get(Connection::class);
+        $parameters = ['h' => $hotelId, 'r' => $roomTypeId, 'd' => $date->format('Y-m-d')];
+        $connection->executeStatement('INSERT INTO room_type_inventory (hotel_id, room_type_id, date, total_inventory, total_reserved, updated_at) VALUES (:h, :r, :d, 1, 0, now()) ON CONFLICT (hotel_id, room_type_id, date) DO UPDATE SET total_inventory = 1, total_reserved = 0', $parameters);
+        $connection->executeStatement('INSERT INTO room_type_rate (hotel_id, room_type_id, date, price, updated_at) VALUES (:h, :r, :d, 10000, now())', $parameters);
     }
 
     /**

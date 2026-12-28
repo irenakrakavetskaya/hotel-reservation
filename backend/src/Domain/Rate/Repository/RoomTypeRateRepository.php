@@ -5,7 +5,10 @@ declare(strict_types=1);
 namespace App\Domain\Rate\Repository;
 
 use App\Domain\Rate\Entity\RoomTypeRate;
+use App\Infrastructure\Cache\CacheScopes;
+use App\Infrastructure\Cache\ReadCacheVersionService;
 use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
+use Doctrine\DBAL\ArrayParameterType;
 use Doctrine\Persistence\ManagerRegistry;
 use Psr\Cache\CacheItemPoolInterface;
 
@@ -14,8 +17,11 @@ use Psr\Cache\CacheItemPoolInterface;
  */
 class RoomTypeRateRepository extends ServiceEntityRepository
 {
-    public function __construct(ManagerRegistry $registry, private readonly CacheItemPoolInterface $cache)
-    {
+    public function __construct(
+        ManagerRegistry $registry,
+        private readonly CacheItemPoolInterface $cache,
+        private readonly ReadCacheVersionService $cacheVersions,
+    ) {
         parent::__construct($registry, RoomTypeRate::class);
     }
 
@@ -33,9 +39,10 @@ class RoomTypeRateRepository extends ServiceEntityRepository
     ): array {
         $cached = [];
         $needsDbFetch = false;
+        $version = $this->cacheVersions->getVersion(CacheScopes::rateRead($hotelId, $roomTypeId));
         for ($cursor = $startDate; $cursor < $endDate; $cursor = $cursor->modify('+1 day')) {
             $date = $cursor->format('Y-m-d');
-            $cacheItem = $this->cache->getItem($this->buildRateKey($hotelId, $roomTypeId, $date));
+            $cacheItem = $this->cache->getItem($this->buildRateKey($hotelId, $roomTypeId, $date, $version));
             $value = $cacheItem->get();
 
             if (!$cacheItem->isHit() || !is_int($value)) {
@@ -50,8 +57,27 @@ class RoomTypeRateRepository extends ServiceEntityRepository
             return $cached;
         }
 
-        $conn = $this->getEntityManager()->getConnection();
-        $rows = $conn->fetchAllAssociative(
+        $result = $this->findForDateRangeUncached($hotelId, $roomTypeId, $startDate, $endDate);
+        foreach ($result as $date => $price) {
+            $cacheItem = $this->cache->getItem($this->buildRateKey($hotelId, $roomTypeId, $date, $version));
+            $cacheItem->set($price);
+            $cacheItem->expiresAfter(300);
+            if (!$this->cache->save($cacheItem)) {
+                throw new \RuntimeException('Unable to cache room rates.');
+            }
+        }
+
+        return $result;
+    }
+
+    /** @return array<string, int> date (Y-m-d) => price in cents */
+    public function findForDateRangeUncached(
+        int $hotelId,
+        int $roomTypeId,
+        \DateTimeImmutable $startDate,
+        \DateTimeImmutable $endDate,
+    ): array {
+        $rows = $this->getEntityManager()->getConnection()->fetchAllAssociative(
             <<<'SQL'
                 SELECT date, price
                 FROM room_type_rate
@@ -71,14 +97,7 @@ class RoomTypeRateRepository extends ServiceEntityRepository
 
         $result = [];
         foreach ($rows as $row) {
-            $date = (string) $row['date'];
-            $price = (int) $row['price'];
-            $result[$date] = $price;
-
-            $cacheItem = $this->cache->getItem($this->buildRateKey($hotelId, $roomTypeId, $date));
-            $cacheItem->set($price);
-            $cacheItem->expiresAfter(300);
-            $this->cache->save($cacheItem);
+            $result[(string) $row['date']] = (int) $row['price'];
         }
 
         return $result;
@@ -108,21 +127,29 @@ class RoomTypeRateRepository extends ServiceEntityRepository
         );
     }
 
-    /**
-     * @param array<string, int> $ratesByDate
-     */
-    public function warmRateCache(int $hotelId, int $roomTypeId, array $ratesByDate): void
+    /** @param list<string> $dates */
+    public function deleteRatesForDates(int $hotelId, int $roomTypeId, array $dates): void
     {
-        foreach ($ratesByDate as $date => $price) {
-            $cacheItem = $this->cache->getItem($this->buildRateKey($hotelId, $roomTypeId, $date));
-            $cacheItem->set($price);
-            $cacheItem->expiresAfter(300);
-            $this->cache->save($cacheItem);
+        if ([] === $dates) {
+            return;
         }
+
+        $this->getEntityManager()->getConnection()->executeStatement(
+            <<<'SQL'
+                DELETE FROM room_type_rate
+                WHERE hotel_id = :hotelId AND room_type_id = :roomTypeId AND date IN (:dates)
+                SQL,
+            [
+                'hotelId' => $hotelId,
+                'roomTypeId' => $roomTypeId,
+                'dates' => $dates,
+            ],
+            ['dates' => ArrayParameterType::STRING],
+        );
     }
 
-    private function buildRateKey(int $hotelId, int $roomTypeId, string $date): string
+    private function buildRateKey(int $hotelId, int $roomTypeId, string $date, int $version): string
     {
-        return sprintf('rate.%d.%d.%s', $hotelId, $roomTypeId, $date);
+        return sprintf('rate.%d.%d.%s.%d', $hotelId, $roomTypeId, $date, $version);
     }
 }

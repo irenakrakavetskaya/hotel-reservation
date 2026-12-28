@@ -204,6 +204,12 @@ dc exec backend \
   php bin/console app:rates:recompute
 ```
 
+Room-type creation and base-price changes also compute rates synchronously.
+An incomplete inventory window is logged: a base-price change reprices existing
+inventory days and removes stale rates for missing days, while the scheduled
+job skips that room type. Backfill inventory and rerun rate recomputation to
+restore the missing dates.
+
 Seed demo data:
 
 ```bash

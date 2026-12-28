@@ -11,7 +11,6 @@ use App\Domain\Reservation\Entity\ReservationStatus;
 use App\Domain\Reservation\Exception\InsufficientInventoryException;
 use App\Domain\Reservation\Exception\InvalidReservationStartDateException;
 use App\Domain\Reservation\Repository\ReservationRepository;
-use App\Domain\Reservation\Repository\RoomTypeInventoryRepository;
 use App\Infrastructure\Cache\CacheScopes;
 use App\Infrastructure\Cache\ReadCacheVersionService;
 use Symfony\Component\Uid\Uuid;
@@ -25,7 +24,6 @@ final class ReservationService
 {
     public function __construct(
         private readonly ReservationRepository $reservationRepository,
-        private readonly RoomTypeInventoryRepository $inventoryRepository,
         private readonly RoomTypeRateRepository $rateRepository,
         private readonly ReadCacheVersionService $cacheVersions,
     ) {}
@@ -47,20 +45,6 @@ final class ReservationService
         $endDate = $request->getEndDate();
         $roomCount = $request->getRoomCount();
 
-        if ($startDate < new \DateTimeImmutable('today')) {
-            throw new InvalidReservationStartDateException('startDate must be today or later.');
-        }
-
-        // Fast-fail UX check only — NOT the correctness guarantee. The
-        // check_room_count DB constraint, enforced inside
-        // ReservationRepository::create(), is what actually prevents
-        // overbooking. See docs/IMPLEMENTATION_PLAN.md §3.
-        if (!$this->inventoryRepository->hasAvailability($hotelId, $roomTypeId, $startDate, $endDate, $roomCount)) {
-            throw InsufficientInventoryException::forRequest($hotelId, $roomTypeId, $startDate, $endDate, $roomCount);
-        }
-
-        $totalPrice = $this->calculateTotalPrice($hotelId, $roomTypeId, $startDate, $endDate, $roomCount);
-
         $reservation = new Reservation(
             id: $reservationId,
             userId: $userId,
@@ -69,16 +53,18 @@ final class ReservationService
             startDate: $startDate,
             endDate: $endDate,
             roomCount: $roomCount,
-            totalPrice: $totalPrice,
+            totalPrice: 0,
             status: ReservationStatus::Pending,
         );
 
-        // The repository re-derives the guarantee from the DB constraint
-        // regardless of the fast-fail check above, and is what actually
-        // throws InsufficientInventoryException on a genuine race.
-        $created = $this->reservationRepository->create($reservation);
-        $this->inventoryRepository->refreshAvailabilityCacheForRange($hotelId, $roomTypeId, $startDate, $endDate);
-        $this->cacheVersions->bump(CacheScopes::availabilityRead($hotelId, $roomTypeId));
+        $created = $this->reservationRepository->create($reservation, function () use ($hotelId, $roomTypeId, $startDate, $endDate, $roomCount): int {
+            if ($startDate < new \DateTimeImmutable('today')) {
+                throw new InvalidReservationStartDateException('startDate must be today or later.');
+            }
+
+            return $this->calculateTotalPrice($hotelId, $roomTypeId, $startDate, $endDate, $roomCount);
+        });
+        $this->cacheVersions->bump(CacheScopes::availabilityRead($created->getHotelId(), $created->getRoomTypeId()));
 
         return $created;
     }
@@ -86,12 +72,6 @@ final class ReservationService
     public function cancelReservation(Uuid $id): Reservation
     {
         $reservation = $this->reservationRepository->cancel($id);
-        $this->inventoryRepository->refreshAvailabilityCacheForRange(
-            $reservation->getHotelId(),
-            $reservation->getRoomTypeId(),
-            $reservation->getStartDate(),
-            $reservation->getEndDate(),
-        );
         $this->cacheVersions->bump(CacheScopes::availabilityRead($reservation->getHotelId(), $reservation->getRoomTypeId()));
 
         return $reservation;
@@ -122,7 +102,7 @@ final class ReservationService
     ): int {
         // Stay nights are [startDate, endDate) — the checkout day itself
         // isn't a booked night.
-        $rates = $this->rateRepository->findForDateRange($hotelId, $roomTypeId, $startDate, $endDate);
+        $rates = $this->rateRepository->findForDateRangeUncached($hotelId, $roomTypeId, $startDate, $endDate);
         $expectedNights = $startDate->diff($endDate)->days;
 
         if (count($rates) !== $expectedNights) {

@@ -6,7 +6,6 @@ namespace App\Tests\Functional;
 
 use App\Domain\Payment\Service\PaymentService;
 use App\Domain\Reservation\Exception\ReservationCancellationConflictException;
-use App\Domain\Reservation\Repository\RoomTypeInventoryRepository;
 use App\Domain\User\Entity\User;
 use App\Infrastructure\Cache\CacheScopes;
 use App\Infrastructure\Cache\ReadCacheVersionService;
@@ -78,7 +77,7 @@ final class PaymentControllerTest extends WebTestCase
         self::assertSame(0, $this->totalReserved());
     }
 
-    public function testRejectedPaymentInvalidatesWarmedAvailabilityAndBookingCaches(): void
+    public function testRejectedPaymentInvalidatesWarmedAvailabilityCacheAndAllowsBooking(): void
     {
         $this->client->disableReboot();
         self::getContainer()->set('cache.app', new TraceableAdapter(new class extends ArrayAdapter {
@@ -102,16 +101,13 @@ final class PaymentControllerTest extends WebTestCase
         self::assertResponseIsSuccessful();
         $before = json_decode((string) $this->client->getResponse()->getContent(), true, flags: JSON_THROW_ON_ERROR);
         self::assertFalse($before['canBook']);
-        $inventory = self::getContainer()->get(RoomTypeInventoryRepository::class);
         $versions = self::getContainer()->get(ReadCacheVersionService::class);
         $scope = CacheScopes::availabilityRead($hotelId, $roomTypeId);
-        self::assertFalse($inventory->hasAvailability($hotelId, $roomTypeId, $start, $end, 1));
         $version = $versions->getVersion($scope);
         $payment = json_encode(['reservationID' => $reservationId, 'approved' => false], JSON_THROW_ON_ERROR);
         $this->client->request('POST', '/v1/payments', server: $server, content: $payment);
         self::assertResponseStatusCodeSame(200);
         self::assertSame($version + 1, $versions->getVersion($scope));
-        self::assertTrue($inventory->hasAvailability($hotelId, $roomTypeId, $start, $end, 1));
         $this->client->request('GET', $availabilityUrl);
         self::assertResponseIsSuccessful();
         $after = json_decode((string) $this->client->getResponse()->getContent(), true, flags: JSON_THROW_ON_ERROR);

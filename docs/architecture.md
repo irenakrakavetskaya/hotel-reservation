@@ -43,7 +43,7 @@ These modules belong to one Symfony application rather than independently deploy
 
 The frontend communicates with the Symfony API to retrieve hotels, room types, and availability.
 
-Redis provides cache-aside reads for hotels, room types, rooms, availability, rates, and inventory. PostgreSQL remains the source of truth.
+Redis provides cache-aside reads for hotels, room types, rooms, availability, and rates. PostgreSQL remains the source of truth.
 
 ### Reservation processing
 

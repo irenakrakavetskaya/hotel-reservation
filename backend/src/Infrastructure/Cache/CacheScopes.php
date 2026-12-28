@@ -25,4 +25,9 @@ final class CacheScopes
     {
         return sprintf('availability-read.%d.%d', $hotelId, $roomTypeId);
     }
+
+    public static function rateRead(int $hotelId, int $roomTypeId): string
+    {
+        return sprintf('rate-read.%d.%d', $hotelId, $roomTypeId);
+    }
 }

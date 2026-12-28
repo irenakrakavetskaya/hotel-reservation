@@ -13,7 +13,10 @@ use Doctrine\ORM\EntityManagerInterface;
 use Lexik\Bundle\JWTAuthenticationBundle\Services\JWTTokenManagerInterface;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
+use Symfony\Component\Cache\Adapter\ArrayAdapter;
+use Symfony\Component\Cache\Adapter\TraceableAdapter;
 use Symfony\Component\PasswordHasher\Hasher\UserPasswordHasherInterface;
+use Symfony\Component\Uid\Uuid;
 
 final class RoomInventorySyncTest extends WebTestCase
 {
@@ -46,6 +49,78 @@ final class RoomInventorySyncTest extends WebTestCase
         $expectedDays = InventoryPrepopulationJob::WINDOW_DAYS + 1;
         self::assertSame($expectedDays, $this->inventoryRowCount($roomTypeId));
         self::assertSame([0], $this->distinctInventory($roomTypeId));
+    }
+
+    public function testNewRoomTypeIsBookableAndPriceChangesInvalidateWarmedCaches(): void
+    {
+        $this->client->disableReboot();
+        self::getContainer()->set('cache.app', new TraceableAdapter(new class extends ArrayAdapter {
+            public function reset(): void {}
+        }));
+        $roomTypeId = $this->createRoomType('Pricing');
+        self::assertSame(InventoryPrepopulationJob::WINDOW_DAYS + 1, (int) $this->connection()->fetchOne(
+            'SELECT COUNT(*) FROM room_type_rate WHERE room_type_id = :id',
+            ['id' => $roomTypeId],
+        ));
+        $this->createRoom($roomTypeId, '401');
+        $this->createRoom($roomTypeId, '402');
+        $start = (new \DateTimeImmutable('today'))->modify('+10 days')->format('Y-m-d');
+        $end = (new \DateTimeImmutable($start))->modify('+1 day')->format('Y-m-d');
+        $availabilityUrl = sprintf('/v1/hotels/%d/room-types/%d/availability?startDate=%s&endDate=%s', $this->hotelId, $roomTypeId, $start, $end);
+        $this->request('GET', $availabilityUrl);
+        self::assertResponseIsSuccessful();
+        self::assertSame(8500, $this->payload()['totalPrice']);
+
+        $firstId = Uuid::v7()->toRfc4122();
+        $this->request('POST', '/v1/reservations', [
+            'reservationID' => $firstId,
+            'hotelID' => $this->hotelId,
+            'roomTypeID' => $roomTypeId,
+            'startDate' => $start,
+            'endDate' => $end,
+            'roomCount' => 1,
+        ]);
+        self::assertResponseStatusCodeSame(201);
+        self::assertSame(8500, $this->payload()['totalPrice']);
+        $this->request('GET', $availabilityUrl);
+        self::assertSame(8500, $this->payload()['totalPrice']);
+
+        $this->request('PUT', sprintf('/v1/hotels/%d/room-types/%d', $this->hotelId, $roomTypeId), [
+            'name' => 'Pricing',
+            'description' => 'desc',
+            'maxOccupancy' => 2,
+            'basePrice' => 20000,
+            'amenities' => [],
+        ]);
+        self::assertResponseStatusCodeSame(200);
+        $this->request('GET', $availabilityUrl);
+        self::assertResponseIsSuccessful();
+        self::assertSame(20000, $this->payload()['totalPrice']);
+        $this->request('POST', '/v1/reservations', [
+            'reservationID' => Uuid::v7()->toRfc4122(),
+            'hotelID' => $this->hotelId,
+            'roomTypeID' => $roomTypeId,
+            'startDate' => $start,
+            'endDate' => $end,
+            'roomCount' => 1,
+        ]);
+        self::assertResponseStatusCodeSame(201);
+        self::assertSame(20000, $this->payload()['totalPrice']);
+        $this->request('GET', '/v1/reservations/' . $firstId);
+        self::assertResponseIsSuccessful();
+        self::assertSame(8500, $this->payload()['totalPrice']);
+        $this->request('GET', $availabilityUrl);
+        self::assertFalse($this->payload()['canBook']);
+        $this->request('DELETE', '/v1/reservations/' . $firstId);
+        self::assertResponseIsSuccessful();
+        $this->request('GET', $availabilityUrl);
+        self::assertTrue($this->payload()['canBook']);
+        $this->request('DELETE', '/v1/reservations/' . $firstId);
+        self::assertResponseIsSuccessful();
+        self::assertSame(1, (int) $this->connection()->fetchOne(
+            'SELECT total_reserved FROM room_type_inventory WHERE room_type_id = :r AND date = :d',
+            ['r' => $roomTypeId, 'd' => $start],
+        ));
     }
 
     public function testAddDeactivateAndDeleteRoomsKeepInventoryInSync(): void

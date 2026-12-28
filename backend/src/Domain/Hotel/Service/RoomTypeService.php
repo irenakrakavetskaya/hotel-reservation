@@ -11,9 +11,11 @@ use App\Domain\Hotel\Entity\RoomType;
 use App\Domain\Hotel\Exception\HotelNotFoundException;
 use App\Domain\Hotel\Exception\RoomTypeResourceNotFoundException;
 use App\Domain\Hotel\Repository\RoomTypeRepository;
+use App\Domain\Rate\Service\RateRecomputeJob;
 use App\Domain\Reservation\Service\InventoryReconciler;
 use App\Infrastructure\Cache\CacheScopes;
 use Doctrine\DBAL\Connection;
+use Doctrine\ORM\EntityManagerInterface;
 use App\Infrastructure\Cache\ReadCacheVersionService;
 
 /**
@@ -27,7 +29,9 @@ final class RoomTypeService
         private readonly HotelService $hotelService,
         private readonly ReadCacheVersionService $cacheVersions,
         private readonly InventoryReconciler $inventoryReconciler,
+        private readonly RateRecomputeJob $rateRecomputeJob,
         private readonly Connection $connection,
+        private readonly EntityManagerInterface $entityManager,
     ) {}
 
     /** @return list<RoomType> */
@@ -64,20 +68,21 @@ final class RoomTypeService
             amenities: $request->amenities,
         );
 
-        // Create the inventory window up front so the new type is bookable
-        // (and priced) without waiting for a manual backfill.
+        // Create inventory and rates together; capacity still requires active rooms.
+        $today = new \DateTimeImmutable('today');
         $this->connection->beginTransaction();
 
         try {
             $this->roomTypeRepository->save($roomType);
-            $this->inventoryReconciler->reconcileRoomType($hotelId, (int) $roomType->getId());
+            $this->inventoryReconciler->reconcileRoomType($hotelId, (int) $roomType->getId(), $today);
+            $this->rateRecomputeJob->recomputeForRoomType($hotelId, (int) $roomType->getId(), $today);
             $this->connection->commit();
         } catch (\Throwable $e) {
             $this->connection->rollBack();
             throw $e;
         }
 
-        $this->inventoryReconciler->invalidateAvailability($hotelId, (int) $roomType->getId());
+        $this->rateRecomputeJob->invalidateRates($hotelId, (int) $roomType->getId());
         $this->cacheVersions->bump(CacheScopes::roomTypeRead($hotelId));
 
         return $roomType;
@@ -88,15 +93,29 @@ final class RoomTypeService
     {
         $roomType = $this->getRoomType($hotelId, $id);
 
-        $roomType->update(
-            name: $request->name,
-            description: $request->description,
-            maxOccupancy: $request->maxOccupancy,
-            basePrice: $request->basePrice,
-            amenities: $request->amenities,
-        );
+        $this->connection->beginTransaction();
+        try {
+            $previousBasePrice = $this->rateRecomputeJob->lockBasePrice($hotelId, $id);
+            $this->entityManager->refresh($roomType);
+            $roomType->update(
+                name: $request->name,
+                description: $request->description,
+                maxOccupancy: $request->maxOccupancy,
+                basePrice: $request->basePrice,
+                amenities: $request->amenities,
+            );
 
-        $this->roomTypeRepository->save($roomType);
+            $this->roomTypeRepository->save($roomType);
+            if ($previousBasePrice !== $request->basePrice) {
+                $this->rateRecomputeJob->recomputeForRoomType($hotelId, $id);
+            }
+            $this->connection->commit();
+        } catch (\Throwable $e) {
+            $this->connection->rollBack();
+            throw $e;
+        }
+
+        $this->rateRecomputeJob->invalidateRates($hotelId, $id);
         $this->cacheVersions->bump(CacheScopes::roomTypeRead($hotelId));
 
         return $roomType;

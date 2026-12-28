@@ -152,6 +152,12 @@ GET /v1/hotels/{hotelId}/room-types
 
 Reads are public. Writes require staff access.
 
+Creating a room type initializes rates and an inventory window. Its capacity
+is zero until an active physical room is added. Changing `basePrice`
+recomputes rates for dates with inventory; existing reservations keep their
+original totals. Dates missing inventory have their old rates removed and
+remain unbookable until inventory and rates are restored.
+
 ## Availability
 
 Public availability endpoint:

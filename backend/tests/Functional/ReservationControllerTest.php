@@ -259,6 +259,10 @@ final class ReservationControllerTest extends WebTestCase
         ['hotelId' => $hotelId, 'roomTypeId' => $roomTypeId] = $this->seedBookableRoomType(
             dates: [$this->date(60)],
         );
+        self::getContainer()->get(Connection::class)->executeStatement(
+            'INSERT INTO room_type_rate (hotel_id, room_type_id, date, price, updated_at) VALUES (:h, :r, :d, 10000, now())',
+            ['h' => $hotelId, 'r' => $roomTypeId, 'd' => $this->date(61)],
+        );
 
         $client->request(
             'POST',
@@ -305,6 +309,46 @@ final class ReservationControllerTest extends WebTestCase
 
         self::assertResponseStatusCodeSame(409);
         self::assertSame(11, $this->totalReservedFor($hotelId, $roomTypeId, $this->date(30)));
+    }
+
+    public function testMissingHotelOrRoomTypeReturns409(): void
+    {
+        ['token' => $token] = $this->createAuthenticatedUser('missing-room-type@example.com');
+        ['hotelId' => $hotelId, 'roomTypeId' => $roomTypeId] = $this->seedBookableRoomType();
+
+        foreach ([[$hotelId + 999, $roomTypeId], [$hotelId, $roomTypeId + 999]] as [$requestedHotelId, $requestedRoomTypeId]) {
+            $this->client->request('POST', '/v1/reservations', server: ['HTTP_AUTHORIZATION' => 'Bearer ' . $token], content: json_encode([
+                'reservationID' => Uuid::v7()->toRfc4122(),
+                'hotelID' => $requestedHotelId,
+                'roomTypeID' => $requestedRoomTypeId,
+                'startDate' => $this->date(30),
+                'endDate' => $this->date(31),
+                'roomCount' => 1,
+            ], JSON_THROW_ON_ERROR));
+
+            self::assertResponseStatusCodeSame(409);
+            self::assertSame(0, $this->reservationCount());
+        }
+    }
+
+    public function testMissingRatesRollBackTheNewReservation(): void
+    {
+        ['token' => $token] = $this->createAuthenticatedUser('missing-rates@example.com');
+        ['hotelId' => $hotelId, 'roomTypeId' => $roomTypeId] = $this->seedBookableRoomType();
+        self::getContainer()->get(Connection::class)->executeStatement('DELETE FROM room_type_rate WHERE room_type_id = :r', ['r' => $roomTypeId]);
+
+        $this->client->request('POST', '/v1/reservations', server: ['HTTP_AUTHORIZATION' => 'Bearer ' . $token], content: json_encode([
+            'reservationID' => Uuid::v7()->toRfc4122(),
+            'hotelID' => $hotelId,
+            'roomTypeID' => $roomTypeId,
+            'startDate' => $this->date(30),
+            'endDate' => $this->date(31),
+            'roomCount' => 1,
+        ], JSON_THROW_ON_ERROR));
+
+        self::assertResponseStatusCodeSame(409);
+        self::assertSame(0, $this->reservationCount());
+        self::assertSame(0, $this->totalReservedFor($hotelId, $roomTypeId, $this->date(30)));
     }
 
     public function testBookingExactlyUpToTheOverbookingCeilingSucceeds(): void

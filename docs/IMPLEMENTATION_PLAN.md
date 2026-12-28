@@ -49,7 +49,7 @@ Assignable roles are limited to `ROLE_STAFF` and `ROLE_ADMIN`
 Individual physical rooms exist for admin/maintenance purposes; **reservations are against room *types*, not specific physical rooms**, per the API design (`roomTypeID`, `roomCount`). Physical-room assignment (if needed at check-in) is a separate, later concern.
 
 ### `room_type_rate`
-`hotel_id, room_type_id, date, price` — composite PK `(hotel_id, room_type_id, date)`. Populated by the pricing job (§4).
+`hotel_id, room_type_id, date, price` — composite PK `(hotel_id, room_type_id, date)`. Populated by room-type writes and the pricing job (§4).
 
 ### `room_type_inventory`
 `hotel_id, room_type_id, date, total_inventory, total_reserved` — composite PK `(hotel_id, room_type_id, date)`.
@@ -136,7 +136,7 @@ Domain exceptions are mapped to HTTP codes in `DomainExceptionListener`
 
 ## 3. Concurrency & idempotency (the core of the system)
 
-**Double-click / retry protection:** `reservation.id` is client-generated (UUID v4 or v7) and is the primary key. `POST /v1/reservations` does an `INSERT ... ON CONFLICT (id) DO NOTHING RETURNING *`; if zero rows return, fetch and return the existing reservation instead of erroring. This makes the endpoint safely retryable.
+**Double-click / retry protection:** `reservation.id` is client-generated (UUID v4 or v7) and is the primary key. `POST /v1/reservations` does an `INSERT ... ON CONFLICT (id) DO NOTHING`; if no row was inserted, fetch and return the existing reservation instead of erroring. This makes the endpoint safely retryable.
 
 **Concurrent booking protection (the last-room race):** Two layers, not one:
 
@@ -147,6 +147,8 @@ Domain exceptions are mapped to HTTP codes in `DomainExceptionListener`
    INSERT INTO reservation (...) VALUES (...)
    ON CONFLICT (id) DO NOTHING;
    -- Stop here and return the existing row when the insert affected no rows.
+   -- Validate the start date and read the complete rate window for new rows.
+   -- Set total_price to the calculated amount in integer cents.
    UPDATE room_type_inventory
    SET total_reserved = total_reserved + :roomCount
    WHERE hotel_id = :hotelId AND room_type_id = :roomTypeId
@@ -155,8 +157,10 @@ Domain exceptions are mapped to HTTP codes in `DomainExceptionListener`
    -- transaction rolls back automatically
    COMMIT;
    ```
-   The insert precedes the inventory update so a retry that hits the
-   idempotency conflict cannot increment inventory twice.
+   The transaction-local insert uses a provisional zero total, which is
+   replaced before commit. Date or rate failures roll back the insert.
+   The insert precedes those checks and the inventory update so an
+   idempotency conflict returns the existing result without double-counting.
    Catch the constraint-violation exception in the Symfony repository layer and translate it to a 409 Conflict ("not enough inventory") rather than a 500.
 3. Do **not** rely on `SELECT ... FOR UPDATE` as the primary mechanism — it works but serializes all bookings for a given date range and is harder to reason about under Doctrine's unit-of-work. Use the constraint as the guarantee and treat any explicit locking as an optional throughput optimization if profiling shows contention.
 
@@ -170,8 +174,14 @@ back together with the reservation insert.
 ## 4. Dynamic pricing
 
 `PriceCalculator` derives date-specific rates from projected occupancy and the
-room type's base price. The scheduled rate-recompute job stores rates for the
-rolling inventory window; rates are not calculated live for each page request.
+room type's base price. Room-type creation and base-price changes synchronously
+recompute rates for the rolling inventory window in the same transaction. The
+daily job also recomputes rates; rates are not calculated live for each page
+request. Rate writers serialize on the room-type row and read the current base
+price after acquiring that lock; this does not replace the inventory CHECK.
+If inventory days are missing during a base-price update, existing days are
+repriced and stale rates for missing days are removed. The scheduled job skips
+an incomplete window and logs a warning.
 The room-type availability endpoint combines inventory with those precomputed
 per-date rates and returns the booking price. Physical-room detail endpoints
 return room data, not date-based prices. See [docs/api.md](api.md) for the
@@ -181,9 +191,10 @@ current endpoint contract.
 
 Redis is a read accelerator and supports rate limiting and scheduler state;
 PostgreSQL remains the source of truth. Cache-aside reads cover hotel/room data,
-availability, rates, and inventory. Writes invalidate affected cache
-generations only after successful database commits; rate recomputation refreshes
-the corresponding rate cache. Cache behavior and operational checks are
+availability, and rates. Writes invalidate affected cache
+generations only after successful database commits. Rate and availability
+entries use separate generations and refill lazily after invalidation. Cache
+behavior and operational checks are
 described in [docs/architecture.md](architecture.md) and
 [docs/operations.md](operations.md).
 
