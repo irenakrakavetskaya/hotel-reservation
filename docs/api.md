@@ -182,6 +182,16 @@ Reservation creation, history, payment and cancellation require authentication.
 
 The client supplies `reservationID` when creating a reservation and reuses it for retries. It is the reservation primary key and provides idempotency.
 
+An identical stay by the same owner returns the existing reservation (201).
+Reusing the ID for a different hotel, room type, dates, or room count returns
+409 with `code: "reservation_id_reused"`. Another user, including staff,
+receives 403 without the stay being compared.
+
+Responses include nullable `expiresAt`, an ISO-8601 deadline. When expiry is
+activated, pending reservations have a deadline; an expired hold has status
+`expired`. Reusing its ID returns the expired reservation rather than reviving
+the hold.
+
 For a new reservation, `startDate` must be today or later in the application's
 configured time zone; a past date returns HTTP 422. A retry of an existing
 reservation remains valid after its start date.
@@ -209,12 +219,18 @@ Example:
 ```
 
 `approved` is a boolean. Payment transitions pending reservations to paid or rejected.
+When expiry is active, an overdue pending or expired reservation returns 409
+with `code: "reservation_expired"` for either payment outcome. A pending
+reservation may remain pending until the scheduled expiry job releases it.
 
 ### Cancellation
 
 ```http
 DELETE /v1/reservations/{id}
 ```
+
+Canceling an expired reservation returns it unchanged and does not release
+inventory again.
 
 ## Reservation reports
 

@@ -15,6 +15,9 @@ use App\Domain\Reservation\Exception\ReservationCancellationConflictException;
 use App\Domain\Reservation\Exception\InsufficientInventoryException;
 use App\Domain\Reservation\Exception\InventoryCapacityConflictException;
 use App\Domain\Reservation\Exception\ReservationNotFoundException;
+use App\Domain\Reservation\Exception\ReservationIdReusedException;
+use App\Domain\Reservation\Exception\ReservationOwnershipException;
+use App\Domain\Reservation\Exception\ReservationExpiredException;
 use App\Domain\Report\Exception\ReportNotFoundException;
 use App\Domain\Report\Exception\ReportNotReadyException;
 use App\Domain\User\Exception\RoleChangeNotAllowedException;
@@ -45,6 +48,9 @@ final class DomainExceptionListener
             $exception instanceof InventoryCapacityConflictException => Response::HTTP_CONFLICT,
             $exception instanceof ReservationCancellationConflictException => Response::HTTP_CONFLICT,
             $exception instanceof ReservationNotFoundException => Response::HTTP_NOT_FOUND,
+            $exception instanceof ReservationIdReusedException => Response::HTTP_CONFLICT,
+            $exception instanceof ReservationOwnershipException => Response::HTTP_FORBIDDEN,
+            $exception instanceof ReservationExpiredException => Response::HTTP_CONFLICT,
             $exception instanceof ReportNotFoundException => Response::HTTP_NOT_FOUND,
             $exception instanceof ReportNotReadyException => Response::HTTP_CONFLICT,
             $exception instanceof ReservationPaymentStateException => Response::HTTP_CONFLICT,
@@ -64,9 +70,13 @@ final class DomainExceptionListener
             return;
         }
 
-        $event->setResponse(new JsonResponse(
-            ['error' => $exception->getMessage()],
-            $status,
-        ));
+        $body = ['error' => $exception->getMessage()];
+        if ($exception instanceof ReservationIdReusedException) {
+            $body['code'] = 'reservation_id_reused';
+        } elseif ($exception instanceof ReservationExpiredException) {
+            $body['code'] = 'reservation_expired';
+        }
+
+        $event->setResponse(new JsonResponse($body, $status));
     }
 }

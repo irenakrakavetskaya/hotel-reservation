@@ -1,10 +1,14 @@
 package report
 
 import (
+	"context"
+	"database/sql"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
+
+	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
 func TestValidateEnforcesReportRange(t *testing.T) {
@@ -45,6 +49,7 @@ func TestWritePDFCreatesDeterministicPDF(t *testing.T) {
 			"refunded": 0,
 			"canceled": 1,
 			"rejected": 0,
+			"expired":  2,
 		},
 		PaidTotalCents: 1234567,
 		GeneratedAt:    time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC),
@@ -70,6 +75,35 @@ func TestWritePDFCreatesDeterministicPDF(t *testing.T) {
 	}
 	if got, want := info.Mode().Perm(), os.FileMode(0o640); got != want {
 		t.Fatalf("PDF permissions = %04o, want %04o", got, want)
+	}
+}
+
+func TestAggregateIncludesExpiredReservations(t *testing.T) {
+	dsn := os.Getenv("TEST_REPORT_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("TEST_REPORT_DATABASE_URL must point to an isolated test database")
+	}
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	ctx := context.Background()
+	_, err = db.ExecContext(ctx, `CREATE TEMP TABLE reservation (status text NOT NULL, created_at timestamptz NOT NULL, total_price integer NOT NULL)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.ExecContext(ctx, `INSERT INTO reservation VALUES ('expired', '2026-01-02T12:00:00Z', 100), ('expired', '2026-01-02T13:00:00Z', 200), ('paid', '2026-01-02T14:00:00Z', 300)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := Aggregate(ctx, db, Job{From: "2026-01-02", To: "2026-01-02"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Counts["expired"] != 2 || result.Counts["paid"] != 1 || result.PaidTotalCents != 300 {
+		t.Fatalf("unexpected reservation totals: %+v", result)
 	}
 }
 

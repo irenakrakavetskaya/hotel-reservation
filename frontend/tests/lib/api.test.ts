@@ -42,9 +42,9 @@ describe('apiFetch', () => {
     expect(error).toBeInstanceOf(ApiError);
     expect(error).toMatchObject({ status: 401, message: 'Invalid credentials.', isUnauthorized: true, isConflict: false });
 
-    mockFetch(json({ error: 'sold out' }, 409));
+    mockFetch(json({ error: 'sold out', code: 'reservation_id_reused' }, 409));
     const conflict = await apiFetch('/x').catch((e: unknown) => e);
-    expect(conflict).toMatchObject({ status: 409, isConflict: true });
+    expect(conflict).toMatchObject({ status: 409, message: 'sold out', code: 'reservation_id_reused', isConflict: true });
   });
 
   it('uses the detail field from JSON problem responses', async () => {
@@ -57,6 +57,14 @@ describe('apiFetch', () => {
       status: 422,
       message: 'The report period cannot exceed one year.',
     });
+
+  });
+
+  it('keeps message and problem detail precedence when an error field is also present', async () => {
+    mockFetch(json({ message: 'Specific message', error: 'generic' }, 409));
+    await expect(apiFetch('/x')).rejects.toMatchObject({ message: 'Specific message' });
+    mockFetch(json({ detail: 'Specific detail', error: 'generic' }, 422));
+    await expect(apiFetch('/x')).rejects.toMatchObject({ message: 'Specific detail' });
   });
 
   it('handles non-JSON error bodies', async () => {

@@ -30,18 +30,25 @@ use Symfony\Contracts\Cache\CacheInterface;
 #[AsSchedule('default')]
 final class MainScheduleProvider implements ScheduleProviderInterface
 {
-    public function __construct(private readonly CacheInterface $cache) {}
+    public function __construct(private readonly CacheInterface $cache, private readonly bool $expiryScheduleEnabled) {}
 
     public function getSchedule(): Schedule
     {
-        return (new Schedule())
+        $schedule = (new Schedule())
             ->add(
                 RecurringMessage::cron('0 2 * * *', new RunCommandMessage('app:inventory:prepopulate')),
                 RecurringMessage::cron('0 3 * * *', new RunCommandMessage('app:rates:recompute')),
             )
             ->add(
                 RecurringMessage::every('10 seconds', new RunCommandMessage('app:reports:publish-outbox')),
+                RecurringMessage::every('1 minute', new RunCommandMessage('app:reservations:flush-expiry-cache')),
             )
             ->stateful($this->cache);
+
+        if ($this->expiryScheduleEnabled) {
+            $schedule->add(RecurringMessage::every('1 minute', new RunCommandMessage('app:reservations:expire')));
+        }
+
+        return $schedule;
     }
 }

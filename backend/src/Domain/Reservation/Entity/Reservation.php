@@ -72,6 +72,9 @@ class Reservation
     #[ORM\Column(type: 'datetimetz_immutable')]
     private \DateTimeImmutable $updatedAt;
 
+    #[ORM\Column(type: 'datetimetz_immutable', nullable: true)]
+    private ?\DateTimeImmutable $expiresAt;
+
     public function __construct(
         Uuid $id,
         int $userId,
@@ -82,6 +85,7 @@ class Reservation
         int $roomCount,
         int $totalPrice,
         ReservationStatus $status = ReservationStatus::Pending,
+        ?\DateTimeImmutable $expiresAt = null,
     ) {
         $this->id = $id;
         $this->userId = $userId;
@@ -92,6 +96,7 @@ class Reservation
         $this->roomCount = $roomCount;
         $this->totalPrice = $totalPrice;
         $this->status = $status;
+        $this->expiresAt = $expiresAt;
         $this->createdAt = new \DateTimeImmutable();
         $this->updatedAt = $this->createdAt;
     }
@@ -149,5 +154,10 @@ class Reservation
     public function getUpdatedAt(): \DateTimeImmutable
     {
         return $this->updatedAt;
+    }
+
+    public function getExpiresAt(): ?\DateTimeImmutable
+    {
+        return $this->expiresAt;
     }
 }

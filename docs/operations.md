@@ -90,6 +90,57 @@ Redis also supports rate limiting and scheduler state. Cache generations are inc
 
 If the scheduler reports a checkpoint-save failure, inspect recent scheduler and Redis logs and check Redis connectivity and capacity before restarting the consumer. Do not flush Redis or delete the scheduler checkpoint to silence the error: the checkpoint controls catch-up of missed jobs.
 
+## Reservation expiry activation and recovery
+
+Expiry is disabled by default. `RESERVATION_PENDING_TTL_SECONDS` defaults to
+900 and must be positive. Once activated, new holds use database time and are
+rounded up to the next whole second; retries do not extend their deadlines.
+The backend and scheduler must use the same TTL and
+`RESERVATION_EXPIRY_ENABLED=1`. `RESERVATION_EXPIRY_SCHEDULE_ENABLED=1`
+enables the scheduled expiry job. The staging Compose equivalents are prefixed
+with `STAGING_`.
+
+Before activation, deploy the compatible migrations, backend, frontend and
+report worker everywhere while both flags remain `0`. During a coordinated
+maintenance window, stop and drain **all** reservation/payment writers and
+the scheduler; older writers cannot safely run afterwards. Run the following
+using the compatible backend image, the intended database, and the intended
+TTL:
+
+```bash
+php bin/console app:reservations:activate-expiry
+```
+
+The command requires `RESERVATION_EXPIRY_ENABLED=0`, takes an exclusive table
+lock, assigns every current pending reservation a full configured hold, adds a
+pending-deadline constraint, and records activation atomically. Repeating it
+does not reset deadlines. Verify success before enabling the compatible
+writers and setting the expiry schedule flag, restarting the scheduler, and
+resuming traffic. In the local Compose stack, run the command in a one-off
+backend container with the writers stopped and `RESERVATION_EXPIRY_ENABLED=0`;
+do not apply this procedure to production without its approved deployment plan.
+
+The scheduler attempts at most 10 overdue rows per run, once per minute.
+Locked rows, failed releases, long-running scheduler work, downtime, and
+backlogs can delay release beyond one minute. Failures are logged; investigate
+the affected reservation and inventory rows rather than manually decrementing
+inventory. Payments are rejected after the deadline even before release.
+
+Each committed expiry records an availability invalidation in PostgreSQL.
+The scheduler also runs `app:reservations:flush-expiry-cache` every minute;
+it retries up to 100 outbox entries per run. Redis errors leave entries for
+retry and are logged. Monitor the outbox and scheduler failures, restore Redis,
+and run the flush command if needed. Availability may remain stale until a
+successful bump or cache TTL; database inventory remains authoritative.
+
+To pause expiry, disable only `RESERVATION_EXPIRY_SCHEDULE_ENABLED` and keep
+the scheduler running for outbox retries. Keep
+`RESERVATION_EXPIRY_ENABLED=1` on all writers: pending payments continue to be
+deadline-checked while overdue holds remain reserved until expiry resumes or
+an authorized cancellation releases them. Do not revert to binaries that
+cannot read `expired` or create non-null pending deadlines; keep the schema
+and constraint, and drain pending outbox entries.
+
 ## Logs
 
 Compose copies service output to:

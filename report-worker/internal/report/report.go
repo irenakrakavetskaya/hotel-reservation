@@ -17,7 +17,7 @@ import (
 	"github.com/phpdave11/gofpdf"
 )
 
-var statuses = []string{"pending", "paid", "refunded", "canceled", "rejected"}
+var statuses = []string{"pending", "paid", "refunded", "canceled", "rejected", "expired"}
 var uuidPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
 // The queue message, JSON tags match the contract
@@ -84,7 +84,7 @@ func ValidReportID(id string) bool {
 
 // Read the data and calculate the numbers.
 func Aggregate(ctx context.Context, db *sql.DB, job Job) (Result, error) {
-	//Open a read-only, repeatable-read transaction, so both queries see the same snapshot 
+	//Open a read-only, repeatable-read transaction, so both queries see the same snapshot
 	// of data even if reservations change meanwhile.
 	tx, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {
@@ -148,7 +148,7 @@ func Aggregate(ctx context.Context, db *sql.DB, job Job) (Result, error) {
 	}, nil
 }
 
-//Create the PDF file and return its file name
+// Create the PDF file and return its file name
 func WritePDF(job Job, result Result, directory string) (string, error) {
 	if err := os.MkdirAll(directory, 0o750); err != nil {
 		return "", fmt.Errorf("create report directory: %w", err)
@@ -215,7 +215,7 @@ func WritePDF(job Job, result Result, directory string) (string, error) {
 	return filepath.Base(finalPath), nil
 }
 
-//Convert an integer amount in cents to a string like $1,234.56
+// Convert an integer amount in cents to a string like $1,234.56
 func formatUSD(cents int64) string {
 	negative := cents < 0
 	if negative {

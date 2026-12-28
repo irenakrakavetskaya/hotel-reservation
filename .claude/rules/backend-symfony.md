@@ -12,11 +12,11 @@ Read this before changing files under `backend/`. These rules supplement the sha
 ## Reservation and inventory persistence
 
 - `reservation.id` is the client-supplied UUID and primary key. Never add Doctrine `GeneratedValue` or an auto-increment sequence for it.
-- Creation follows the documented idempotent order: insert reservation with `ON CONFLICT (id) DO NOTHING`; if no row was inserted, fetch and return the existing reservation without touching inventory. If inserted, increment inventory for every stay night in the same transaction.
+- Creation follows the documented idempotent order: insert reservation with `ON CONFLICT (id) DO NOTHING`; on conflict, return the existing reservation only for the same owner and stay without touching inventory. If inserted, increment inventory for every stay night in the same transaction.
 - The `check_room_count` database constraint must remain exactly integer-safe: `CHECK (total_reserved * 10 <= total_inventory * 11)`. Do not replace it with floating-point arithmetic or rely on a pre-check as the concurrency guarantee.
 - If a migration changes or drops the constraint, recreate the exact constraint in that migration. An unrelated migration that merely touches another column does not need to redefine it. Review the resulting schema, not just whether a string appears in the migration source.
 - The inventory update must affect exactly the number of stay nights in the half-open interval `[start_date, end_date)`. If fewer rows are updated, fail and roll back the reservation write.
-- Cancellation and payment rejection release inventory exactly once in the same transaction as the status transition. Repeated state transitions must not double-decrement.
+- Cancellation, payment rejection, and expiry release inventory exactly once in the same transaction as the status transition. Repeated state transitions must not double-decrement.
 - Translate database constraint/unique violations at the repository or application boundary into domain exceptions and the established HTTP response (normally `409 Conflict`). Do not leak driver exceptions or SQL details to API clients. Check the installed Doctrine DBAL version and actual exception class before writing a catch clause; do not assume every DB driver/version surfaces the same wrapper.
 - Keep `RoomTypeInventory::overbookingCeiling()` consistent with the SQL rule: `intdiv($inventory * 11, 10)`. Preserve fractional-ceiling test cases.
 - Use row locking only if the documented design is intentionally changed and justified; the database CHECK plus transactional update is the current correctness mechanism.

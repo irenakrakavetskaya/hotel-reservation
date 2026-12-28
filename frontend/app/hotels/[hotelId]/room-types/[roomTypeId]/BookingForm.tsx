@@ -40,8 +40,9 @@ export default function BookingForm({ hotel, roomType, isSignedIn, initialStartD
     pending: null,
     error: null,
     isAuthOpen: false,
+    paymentExpired: false,
   });
-  const { startDate, endDate, roomCount, availability, reservation, pending, error, isAuthOpen } = state;
+  const { startDate, endDate, roomCount, availability, reservation, pending, error, isAuthOpen, paymentExpired } = state;
   const isChecking = pending === 'checking';
   const isBooking = pending === 'booking';
   const isPaying = pending === 'paying';
@@ -99,6 +100,10 @@ export default function BookingForm({ hotel, roomType, isSignedIn, initialStartD
     try {
       dispatch({ type: 'reservationUpdated', reservation: await customerApi.payReservation(reservation.reservationId, approved) });
     } catch (requestError) {
+      if (requestError instanceof ApiError && requestError.code === 'reservation_expired') {
+        dispatch({ type: 'paymentExpired' });
+        return;
+      }
       dispatch({ type: 'failed', error: messageForError(requestError) });
     }
   }
@@ -148,9 +153,10 @@ export default function BookingForm({ hotel, roomType, isSignedIn, initialStartD
         <div className={`booking-status booking-status--${reservation.status}`} role={reservation.status === 'rejected' ? 'alert' : 'status'}>
           <strong>{statusTitle(reservation.status)}</strong>
           <span>Confirmation ID: {reservation.reservationId}</span>
-          {reservation.status === 'pending' && <div className="booking-actions"><button type="button" onClick={() => payReservation(true)} disabled={isPaying || isCanceling}>{isPaying ? 'Processing payment...' : 'Pay now'}</button><button className="button-secondary" type="button" onClick={() => payReservation(false)} disabled={isPaying || isCanceling}>Decline test payment</button></div>}
+          {reservation.status === 'pending' && reservation.expiresAt && <span>Payment deadline: {new Date(reservation.expiresAt).toLocaleString()}</span>}
+          {reservation.status === 'pending' && !paymentExpired && <div className="booking-actions"><button type="button" onClick={() => payReservation(true)} disabled={isPaying || isCanceling}>{isPaying ? 'Processing payment...' : 'Pay now'}</button><button className="button-secondary" type="button" onClick={() => payReservation(false)} disabled={isPaying || isCanceling}>Decline test payment</button></div>}
           {['pending', 'paid'].includes(reservation.status) && <Link href="/reservations">View my reservations</Link>}
-          {['rejected', 'canceled'].includes(reservation.status) && <button type="button" onClick={bookAnother}>Book another stay</button>}
+          {(paymentExpired || ['rejected', 'canceled', 'expired'].includes(reservation.status)) && <button type="button" onClick={bookAnother}>Book another stay</button>}
           {['pending', 'paid'].includes(reservation.status) && <button className="button-secondary" type="button" onClick={cancelReservation} disabled={isPaying || isCanceling}>{isCanceling ? 'Canceling...' : 'Cancel reservation'}</button>}
         </div>
       )}
@@ -166,12 +172,14 @@ function statusTitle(status: string): string {
     paid: 'Payment successful. Reservation confirmed.',
     rejected: 'Payment was declined.',
     canceled: 'Reservation canceled.',
+    expired: 'Reservation expired.',
   }[status] ?? 'Reservation updated.';
 }
 
 function messageForError(error: unknown): string {
   if (error instanceof ApiError) {
     if (error.isUnauthorized) return 'Your session has expired or you are signed out. Sign in to continue; your dates are kept.';
+    if (error.code === 'reservation_id_reused') return 'Something went wrong with this booking attempt. Please try again.';
     if (error.isConflict) return 'These rooms just sold out. Re-check availability or pick other dates.';
     if (error.status === 422) return `Some booking details are not valid: ${error.message}`;
     if (error.status >= 500) return 'The booking service had a problem. Try again; retrying will not create a duplicate booking.';

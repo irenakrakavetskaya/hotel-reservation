@@ -16,11 +16,11 @@ Read the root `AGENTS.md` first. This file adds backend-specific guidance.
 ## Reservation and inventory
 
 - `reservation.id` is a client-supplied UUID and the idempotency key. Never add Doctrine `GeneratedValue` or replace it with an auto-increment ID.
-- Preserve the documented write order: insert with `ON CONFLICT (id) DO NOTHING`; if no row was inserted, return the existing reservation without incrementing inventory; otherwise update every stay-night inventory row in the same transaction.
+- Preserve the documented write order: insert with `ON CONFLICT (id) DO NOTHING`; on conflict, return the existing reservation only for the same owner and stay, without incrementing inventory; otherwise update every stay-night inventory row in the same transaction.
 - The exact database rule is `CHECK (total_reserved * 10 <= total_inventory * 11)` under `check_room_count`. Do not use floating-point `1.1`, casts from floats, or an application-only pre-check as the concurrency guarantee.
 - If a migration drops or replaces `check_room_count`, recreate the exact integer-safe constraint in that migration. An unrelated migration does not need to redefine it. Verify the resulting schema; grepping the migration source is insufficient.
 - Stay dates are half-open: `[start_date, end_date)`. Require the inventory update to affect exactly the expected number of nights; otherwise roll back the entire transaction.
-- Cancellation and payment rejection release inventory exactly once, in the same transaction as the state transition.
+- Cancellation, payment rejection, and expiry release inventory exactly once, in the same transaction as the state transition.
 - Translate actual DBAL/driver constraint exceptions into established domain exceptions and HTTP `409 Conflict`. Check installed Doctrine DBAL behavior rather than assuming a particular exception wrapper.
 - Keep `RoomTypeInventory::overbookingCeiling()` consistent with SQL: `intdiv($inventory * 11, 10)`. Preserve fractional-ceiling tests.
 - Do not replace the documented constraint-protected concurrency design with `SELECT ... FOR UPDATE` without an explicit architecture decision.

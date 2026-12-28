@@ -10,6 +10,8 @@ use App\Domain\Reservation\Entity\Reservation;
 use App\Domain\Reservation\Entity\ReservationStatus;
 use App\Domain\Reservation\Exception\InsufficientInventoryException;
 use App\Domain\Reservation\Exception\InvalidReservationStartDateException;
+use App\Domain\Reservation\Exception\ReservationIdReusedException;
+use App\Domain\Reservation\Exception\ReservationOwnershipException;
 use App\Domain\Reservation\Repository\ReservationRepository;
 use App\Infrastructure\Cache\CacheScopes;
 use App\Infrastructure\Cache\ReadCacheVersionService;
@@ -36,7 +38,7 @@ final class ReservationService
         $reservationId = Uuid::fromString($request->reservationId);
         $existing = $this->reservationRepository->find($reservationId);
         if (null !== $existing) {
-            return $existing;
+            return $this->validateReuse($existing, $request, $userId);
         }
 
         $hotelId = $request->getHotelId();
@@ -64,9 +66,27 @@ final class ReservationService
 
             return $this->calculateTotalPrice($hotelId, $roomTypeId, $startDate, $endDate, $roomCount);
         });
+        $this->validateReuse($created, $request, $userId);
         $this->cacheVersions->bump(CacheScopes::availabilityRead($created->getHotelId(), $created->getRoomTypeId()));
 
         return $created;
+    }
+
+    private function validateReuse(Reservation $reservation, CreateReservationRequest $request, int $userId): Reservation
+    {
+        if ($reservation->getUserId() !== $userId) {
+            throw new ReservationOwnershipException();
+        }
+
+        if ($reservation->getHotelId() !== $request->getHotelId()
+            || $reservation->getRoomTypeId() !== $request->getRoomTypeId()
+            || $reservation->getStartDate()->format('Y-m-d') !== $request->getStartDate()->format('Y-m-d')
+            || $reservation->getEndDate()->format('Y-m-d') !== $request->getEndDate()->format('Y-m-d')
+            || $reservation->getRoomCount() !== $request->getRoomCount()) {
+            throw new ReservationIdReusedException();
+        }
+
+        return $reservation;
     }
 
     public function cancelReservation(Uuid $id): Reservation

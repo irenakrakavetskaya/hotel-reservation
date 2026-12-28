@@ -164,6 +164,23 @@ final class PaymentControllerTest extends WebTestCase
         }
     }
 
+    public function testPaymentForExpiredReservationReturnsSpecificConflict(): void
+    {
+        ['token' => $token, 'userId' => $userId] = $this->createAuthenticatedUser('expired-payment@example.com');
+        $id = $this->seedPendingReservation($userId);
+        $connection = self::getContainer()->get(Connection::class);
+        $connection->executeStatement("UPDATE reservation SET status = 'expired' WHERE id = ?", [$id]);
+        $connection->executeStatement('UPDATE room_type_inventory SET total_reserved = 0');
+
+        foreach ([true, false] as $approved) {
+            $this->client->request('POST', '/v1/payments', server: ['HTTP_AUTHORIZATION' => 'Bearer ' . $token, 'CONTENT_TYPE' => 'application/json'], content: json_encode(['reservationID' => $id, 'approved' => $approved], JSON_THROW_ON_ERROR));
+            self::assertResponseStatusCodeSame(409);
+            $payload = json_decode((string) $this->client->getResponse()->getContent(), true, flags: JSON_THROW_ON_ERROR);
+            self::assertSame('reservation_expired', $payload['code']);
+            self::assertSame(0, $this->totalReserved());
+        }
+    }
+
     public function testItRequiresAuthentication(): void
     {
         $client = $this->client;

@@ -161,6 +161,16 @@ describe('BookingForm', () => {
     expect(await screen.findByText(/These rooms just sold out/)).toBeInTheDocument();
   });
 
+  it('distinguishes a reused reservation ID and uses a new ID after the conflict', async () => {
+    api.createReservation.mockRejectedValueOnce(new ApiError(409, 'Conflict', { code: 'reservation_id_reused' })).mockResolvedValueOnce(reservation('pending'));
+    renderForm();
+    await userEvent.click(book());
+    expect(await screen.findByText('Something went wrong with this booking attempt. Please try again.')).toBeInTheDocument();
+    await userEvent.click(book());
+    await screen.findByText('Reservation confirmed. Payment is pending.');
+    expect(api.createReservation.mock.calls[0][0].reservationID).not.toBe(api.createReservation.mock.calls[1][0].reservationID);
+  });
+
   it('opens the sign-in modal on 401 and keeps the dates', async () => {
     api.createReservation.mockRejectedValue(new ApiError(401, 'JWT Token not found', null));
     renderForm();
@@ -219,6 +229,28 @@ describe('BookingForm', () => {
     await userEvent.click(book());
     await userEvent.click(await screen.findByRole('button', { name: 'Decline test payment' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Payment was declined.');
+    expect(screen.getByRole('button', { name: 'Book another stay' })).toBeInTheDocument();
+  });
+
+  it('handles an overdue payment without presenting the pending reservation as settled', async () => {
+    api.createReservation.mockResolvedValue({ ...reservation('pending'), expiresAt: '2027-01-01T10:00:00+00:00' });
+    api.payReservation.mockRejectedValue(new ApiError(409, 'Expired', { code: 'reservation_expired' }));
+    renderForm();
+    await userEvent.click(book());
+    expect(await screen.findByText(/Payment deadline:/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Pay now' }));
+    expect(await screen.findByText('The payment deadline has passed. Book another stay.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Pay now' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Book another stay' })).toBeInTheDocument();
+    expect(screen.getByText('Reservation confirmed. Payment is pending.')).toBeInTheDocument();
+  });
+
+  it('offers another stay for an expired idempotent result', async () => {
+    api.createReservation.mockResolvedValue(reservation('expired'));
+    renderForm();
+    await userEvent.click(book());
+    expect(await screen.findByText('Reservation expired.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Cancel reservation' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Book another stay' })).toBeInTheDocument();
   });
 });

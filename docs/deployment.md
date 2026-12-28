@@ -62,9 +62,16 @@ CENTRIFUGO_URL=
 CENTRIFUGO_API_KEY=
 CENTRIFUGO_TOKEN_SECRET=
 CENTRIFUGO_ALLOWED_ORIGINS=
+RESERVATION_EXPIRY_ENABLED=0
+RESERVATION_EXPIRY_SCHEDULE_ENABLED=0
+RESERVATION_PENDING_TTL_SECONDS=900
 ```
 
 Mount JWT keys securely.
+
+Expiry is disabled initially. Follow the coordinated activation procedure in
+[operations](operations.md) before enabling it; never enable a mixed set of
+legacy and expiry-aware writers. Keep the enabled flag set after activation.
 
 Configure the report worker's AMQP and database settings. Provision a read-only report database role.
 

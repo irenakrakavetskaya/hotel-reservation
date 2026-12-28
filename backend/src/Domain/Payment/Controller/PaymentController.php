@@ -43,7 +43,7 @@ final class PaymentController extends AbstractController
     #[OA\Post(security: [['Bearer' => []]])]
     #[OA\Response(response: 200, description: 'Settled reservation', content: new Model(type: ReservationResponse::class))]
     #[OA\Response(response: 404, description: 'Reservation not found', content: new OA\JsonContent(ref: '#/components/schemas/DomainError'))]
-    #[OA\Response(response: 409, description: 'Invalid payment state', content: new OA\JsonContent(ref: '#/components/schemas/DomainError'))]
+    #[OA\Response(response: 409, description: 'Invalid payment state or reservation_expired', content: new OA\JsonContent(ref: '#/components/schemas/DomainError'))]
     #[OA\Response(response: 422, description: 'Invalid request; JSON problem details when requested', content: new OA\JsonContent(ref: '#/components/schemas/HttpProblem'))]
     public function process(
         #[MapRequestPayload]

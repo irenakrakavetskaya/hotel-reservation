@@ -74,6 +74,7 @@ export type Reservation = {
   totalPrice: number;
   createdAt: string;
   updatedAt: string;
+  expiresAt: string | null;
 };
 
 export type ReservationReport = {
@@ -114,6 +115,12 @@ export class ApiError extends Error {
   get isConflict(): boolean {
     return this.status === 409;
   }
+
+  get code(): string | null {
+    return typeof this.details === 'object' && this.details !== null && 'code' in this.details && typeof this.details.code === 'string'
+      ? this.details.code
+      : null;
+  }
 }
 
 type ApiFetchOptions = Omit<RequestInit, 'headers'> & {
@@ -138,6 +145,9 @@ async function responseMessage(response: Response): Promise<{ message: string; d
   }
   if (typeof payload === 'object' && payload !== null && 'detail' in payload && typeof payload.detail === 'string') {
     return { message: payload.detail, details: payload };
+  }
+  if (typeof payload === 'object' && payload !== null && 'error' in payload && typeof payload.error === 'string') {
+    return { message: payload.error, details: payload };
   }
 
   return { message: response.statusText || 'The API request failed.', details: payload };

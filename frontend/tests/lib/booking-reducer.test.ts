@@ -9,12 +9,12 @@ const availability: Availability = {
 
 const reservation: Reservation = {
   reservationId: 'r-1', hotelID: 1, roomTypeID: 2, startDate: '2030-01-01', endDate: '2030-01-03',
-  roomCount: 1, status: 'pending', totalPrice: 20000, createdAt: '', updatedAt: '',
+  roomCount: 1, status: 'pending', totalPrice: 20000, createdAt: '', updatedAt: '', expiresAt: null,
 };
 
 const initial: BookingState = {
   startDate: '2030-01-01', endDate: '2030-01-03', roomCount: 1,
-  availability: null, reservation: null, pending: null, error: null, isAuthOpen: false,
+  availability: null, reservation: null, pending: null, error: null, isAuthOpen: false, paymentExpired: false,
 };
 
 describe('bookingReducer', () => {

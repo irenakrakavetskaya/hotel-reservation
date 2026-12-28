@@ -88,7 +88,7 @@ final class ReservationController extends AbstractController
      */
     #[Route('', name: 'reservation_create', methods: ['POST'])]
     #[IsGranted('ROLE_USER')]
-    #[OA\Post(description: 'reservationID is a client-supplied UUID and idempotency key. Reuse it for retries. New reservations must start today or later in the application time zone; existing reservations can be retried after their start date.', security: [['Bearer' => []]])]
+    #[OA\Post(description: 'reservationID is a client-supplied UUID and idempotency key. Reuse it only for the same owner and stay. New reservations must start today or later in the application time zone; existing reservations can be retried after their start date.', security: [['Bearer' => []]])]
     #[OA\RequestBody(required: true, content: new OA\JsonContent(required: ['reservationID', 'hotelID', 'roomTypeID', 'startDate', 'endDate', 'roomCount'], properties: [
         new OA\Property(property: 'reservationID', type: 'string', format: 'uuid'),
         new OA\Property(property: 'hotelID', type: 'integer', minimum: 1),
@@ -98,7 +98,7 @@ final class ReservationController extends AbstractController
         new OA\Property(property: 'roomCount', type: 'integer', minimum: 1),
     ]))]
     #[OA\Response(response: 201, description: 'Reservation created or existing idempotent result', headers: [new OA\Header(header: 'Location', schema: new OA\Schema(type: 'string'))], content: new Model(type: ReservationResponse::class))]
-    #[OA\Response(response: 409, description: 'Insufficient inventory or conflicting reservation', content: new OA\JsonContent(ref: '#/components/schemas/DomainError'))]
+    #[OA\Response(response: 409, description: 'Insufficient inventory or reservation_id_reused for different stay details', content: new OA\JsonContent(ref: '#/components/schemas/DomainError'))]
     #[OA\Response(response: 422, description: 'Invalid request; JSON problem details when requested', content: new OA\JsonContent(ref: '#/components/schemas/HttpProblem'))]
     public function create(
         Request $httpRequest,

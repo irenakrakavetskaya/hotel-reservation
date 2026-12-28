@@ -11,6 +11,7 @@ export type BookingState = {
   pending: BookingPending;
   error: string | null;
   isAuthOpen: boolean;
+  paymentExpired: boolean;
 };
 
 export type BookingAction =
@@ -20,6 +21,7 @@ export type BookingAction =
   | { type: 'availabilityFailed'; error: string }
   | { type: 'reservationUpdated'; reservation: Reservation }
   | { type: 'failed'; error: string; requireAuth?: boolean }
+  | { type: 'paymentExpired' }
   | { type: 'reset' }
   | { type: 'setAuthOpen'; open: boolean };
 
@@ -35,11 +37,13 @@ export function bookingReducer(state: BookingState, action: BookingAction): Book
     case 'availabilityFailed':
       return { ...state, pending: null, availability: null, error: action.error };
     case 'reservationUpdated':
-      return { ...state, pending: null, reservation: action.reservation };
+      return { ...state, pending: null, reservation: action.reservation, paymentExpired: false };
+    case 'paymentExpired':
+      return { ...state, pending: null, paymentExpired: true, error: 'The payment deadline has passed. Book another stay.' };
     case 'failed':
       return { ...state, pending: null, error: action.error, isAuthOpen: action.requireAuth ? true : state.isAuthOpen };
     case 'reset':
-      return { ...state, reservation: null, availability: null, error: null };
+      return { ...state, reservation: null, availability: null, error: null, paymentExpired: false };
     case 'setAuthOpen':
       return { ...state, isAuthOpen: action.open };
   }

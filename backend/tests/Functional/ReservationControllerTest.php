@@ -65,6 +65,8 @@ final class ReservationControllerTest extends WebTestCase
         self::assertSame($reservationId, $payload['reservationId']);
         self::assertSame('pending', $payload['status']);
         self::assertSame(1, $payload['roomCount']);
+        self::assertArrayHasKey('expiresAt', $payload);
+        self::assertNull($payload['expiresAt']);
 
         self::assertSame(1, $this->totalReservedFor($hotelId, $roomTypeId, $this->date(30)));
         self::assertSame(1, $this->totalReservedFor($hotelId, $roomTypeId, $this->date(31)));
@@ -406,6 +408,47 @@ final class ReservationControllerTest extends WebTestCase
         $second = json_decode((string) $client->getResponse()->getContent(), true, flags: JSON_THROW_ON_ERROR);
 
         self::assertSame($first, $second);
+        self::assertSame(1, $this->reservationCount());
+        self::assertSame(1, $this->totalReservedFor($hotelId, $roomTypeId, $this->date(30)));
+    }
+
+    public function testIdReuseRejectsChangedStayAndOtherOwnersBeforeComparingDetails(): void
+    {
+        ['token' => $owner, 'userId' => $userId] = $this->createAuthenticatedUser('reuse-owner@example.com');
+        ['token' => $other] = $this->createAuthenticatedUser('reuse-other@example.com');
+        ['token' => $staff] = $this->createAuthenticatedUser('reuse-staff@example.com', ['ROLE_STAFF']);
+        ['hotelId' => $hotelId, 'roomTypeId' => $roomTypeId] = $this->seedBookableRoomType();
+        $id = $this->seedReservation($userId, $hotelId, $roomTypeId, $this->date(30), $this->date(31), 1);
+        $stay = [
+            'reservationID' => $id,
+            'hotelID' => $hotelId,
+            'roomTypeID' => $roomTypeId,
+            'startDate' => $this->date(30),
+            'endDate' => $this->date(31),
+            'roomCount' => 1,
+        ];
+
+        foreach ([
+            ['hotelID' => $hotelId + 999],
+            ['roomTypeID' => $roomTypeId + 999],
+            ['startDate' => $this->date(29)],
+            ['endDate' => $this->date(32)],
+            ['roomCount' => 2],
+        ] as $change) {
+            $this->client->request('POST', '/v1/reservations', server: ['HTTP_AUTHORIZATION' => 'Bearer ' . $owner], content: json_encode(array_replace($stay, $change), JSON_THROW_ON_ERROR));
+            self::assertResponseStatusCodeSame(409);
+            $payload = json_decode((string) $this->client->getResponse()->getContent(), true, flags: JSON_THROW_ON_ERROR);
+            self::assertSame('reservation_id_reused', $payload['code']);
+        }
+
+        foreach ([$other, $staff] as $token) {
+            foreach ([$stay, array_replace($stay, ['roomCount' => 2])] as $body) {
+                $this->client->request('POST', '/v1/reservations', server: ['HTTP_AUTHORIZATION' => 'Bearer ' . $token], content: json_encode($body, JSON_THROW_ON_ERROR));
+                self::assertResponseStatusCodeSame(403);
+                self::assertStringNotContainsString('reservation_id_reused', (string) $this->client->getResponse()->getContent());
+            }
+        }
+
         self::assertSame(1, $this->reservationCount());
         self::assertSame(1, $this->totalReservedFor($hotelId, $roomTypeId, $this->date(30)));
     }

@@ -226,7 +226,7 @@ export interface paths {
         put?: never;
         /**
          * POST /v1/reservations — make a new reservation.
-         * @description reservationID is a client-supplied UUID and idempotency key. Reuse it for retries. New reservations must start today or later in the application time zone; existing reservations can be retried after their start date.
+         * @description reservationID is a client-supplied UUID and idempotency key. Reuse it only for the same owner and stay. New reservations must start today or later in the application time zone; existing reservations can be retried after their start date.
          */
         post: operations["post_reservation_create"];
         delete?: never;
@@ -326,6 +326,8 @@ export interface components {
     schemas: {
         DomainError: {
             error: string;
+            /** @description Optional machine-readable domain error code */
+            code?: string;
         };
         HttpProblem: {
             type: string;
@@ -453,6 +455,8 @@ export interface components {
             totalPrice: number;
             createdAt: string;
             updatedAt: string;
+            /** Format: date-time */
+            expiresAt: string | null;
         };
         ReportResponse: {
             id: string;
@@ -1219,7 +1223,7 @@ export interface operations {
                     "application/json": components["schemas"]["DomainError"];
                 };
             };
-            /** @description Invalid payment state */
+            /** @description Invalid payment state or reservation_expired */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -1605,7 +1609,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Insufficient inventory or conflicting reservation */
+            /** @description Insufficient inventory or reservation_id_reused for different stay details */
             409: {
                 headers: {
                     [name: string]: unknown;

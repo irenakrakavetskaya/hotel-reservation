@@ -21,7 +21,7 @@ final class SchedulerTest extends KernelTestCase
         self::assertInstanceOf(SchedulerTransport::class, $transport);
 
         $clock = new MockClock('2026-01-01 12:00:00 UTC');
-        $generator = new MessageGenerator(new MainScheduleProvider(new ArrayAdapter()), 'test', $clock);
+        $generator = new MessageGenerator(new MainScheduleProvider(new ArrayAdapter(), false), 'test', $clock);
         iterator_to_array($generator->getMessages(), false);
 
         $clock->sleep(11);

@@ -4,7 +4,7 @@ import type { Reservation } from '../../lib/api';
 
 const pending: Reservation = {
   reservationId: 'r-1', hotelID: 1, roomTypeID: 2, startDate: '2030-01-01', endDate: '2030-01-03',
-  roomCount: 1, status: 'pending', totalPrice: 20000, createdAt: '', updatedAt: '',
+  roomCount: 1, status: 'pending', totalPrice: 20000, createdAt: '', updatedAt: '', expiresAt: null,
 };
 const canceled: Reservation = { ...pending, status: 'canceled' };
 const initial: ReservationCardState = { reservation: pending, isCanceling: false, error: null };

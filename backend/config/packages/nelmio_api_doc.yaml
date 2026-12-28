@@ -17,6 +17,7 @@ nelmio_api_doc:
                     required: [error]
                     properties:
                         error: { type: string }
+                        code: { type: string, description: Optional machine-readable domain error code }
                 HttpProblem:
                     type: object
                     required: [type, title, status, detail]

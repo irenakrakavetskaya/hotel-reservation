@@ -142,8 +142,12 @@ final class ReservationConcurrencyTest extends WebTestCase
             fclose($pipes[1]);
             fclose($pipes[2]);
             self::assertSame(0, proc_close($process), (string) $error);
-            self::assertSame($winner->getId()->toRfc4122(), $retry['id']);
-            self::assertSame($winner->getTotalPrice(), $retry['totalPrice']);
+            if (0 === $retryOffset) {
+                self::assertSame($winner->getId()->toRfc4122(), $retry['id']);
+                self::assertSame($winner->getTotalPrice(), $retry['totalPrice']);
+            } else {
+                self::assertSame('reservation_id_reused', $retry['error']);
+            }
             self::assertSame(1, $this->reservationCount());
             self::assertSame(1, $this->totalReservedFor($hotelId, $roomTypeId, $start->format('Y-m-d')));
         } finally {
@@ -168,7 +172,7 @@ final class ReservationConcurrencyTest extends WebTestCase
         $start = (new \DateTimeImmutable('today'))->modify('+10 days');
         $this->seedServiceBookingDay($hotelId, $roomTypeId, $start);
         $id = Uuid::v7()->toRfc4122();
-        [$process, $pipes] = $this->startServiceWorker($id, $hotelId, $roomTypeId, $start->modify('-11 days'));
+        [$process, $pipes] = $this->startServiceWorker($id, $hotelId, $roomTypeId, $start);
         $connection = self::getContainer()->get(Connection::class);
 
         try {
@@ -214,11 +218,48 @@ final class ReservationConcurrencyTest extends WebTestCase
         }
     }
 
+    public function testConcurrentDifferentOwnerGetsForbiddenBeforeStayComparison(): void
+    {
+        ['hotelId' => $hotelId, 'roomTypeId' => $roomTypeId] = $this->seedInventory(1, 0);
+        self::getContainer()->get(Connection::class)->executeStatement("INSERT INTO app_user (email, roles, password) VALUES ('other-worker@example.com', '[]'::jsonb, 'x')");
+        $start = (new \DateTimeImmutable('today'))->modify('+10 days');
+        $this->seedServiceBookingDay($hotelId, $roomTypeId, $start);
+        $id = Uuid::v7()->toRfc4122();
+        [$process, $pipes] = $this->startServiceWorker($id, $hotelId, $roomTypeId, $start->modify('+20 days'), 2);
+
+        try {
+            self::assertStringStartsWith('READY:', (string) fgets($pipes[1]));
+            $request = new CreateReservationRequest();
+            $request->reservationId = $id;
+            $request->hotelId = $hotelId;
+            $request->roomTypeId = $roomTypeId;
+            $request->startDate = $start->format('Y-m-d');
+            $request->endDate = $start->modify('+1 day')->format('Y-m-d');
+            $request->roomCount = 1;
+            self::getContainer()->get(ReservationService::class)->createReservation($request, 1);
+            fwrite($pipes[0], "GO\n");
+            fclose($pipes[0]);
+            $retry = json_decode((string) fgets($pipes[1]), true, flags: JSON_THROW_ON_ERROR);
+            $error = stream_get_contents($pipes[2]);
+            fclose($pipes[1]);
+            fclose($pipes[2]);
+            self::assertSame(0, proc_close($process), (string) $error);
+            self::assertSame('forbidden', $retry['error']);
+            self::assertSame(1, $this->reservationCount());
+            self::assertSame(1, $this->totalReservedFor($hotelId, $roomTypeId, $start->format('Y-m-d')));
+        } finally {
+            if (is_resource($process)) {
+                proc_terminate($process);
+                proc_close($process);
+            }
+        }
+    }
+
     /** @return array{resource, array<int, resource>} */
-    private function startServiceWorker(string $id, int $hotelId, int $roomTypeId, \DateTimeImmutable $start): array
+    private function startServiceWorker(string $id, int $hotelId, int $roomTypeId, \DateTimeImmutable $start, int $userId = 1): array
     {
         $process = proc_open(
-            [\PHP_BINARY, self::SERVICE_WORKER_SCRIPT, $id, (string) $hotelId, (string) $roomTypeId, $start->format('Y-m-d'), $start->modify('+1 day')->format('Y-m-d')],
+            [\PHP_BINARY, self::SERVICE_WORKER_SCRIPT, $id, (string) $hotelId, (string) $roomTypeId, $start->format('Y-m-d'), $start->modify('+1 day')->format('Y-m-d'), (string) $userId],
             [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
             $pipes,
         );

@@ -1,5 +1,8 @@
 parameters:
     app.reports_directory: '%kernel.project_dir%/var/reports'
+    app.reservation_expiry_enabled: '0'
+    app.reservation_expiry_schedule_enabled: '0'
+    app.reservation_pending_ttl_seconds: '900'
 
 services:
     _defaults:
@@ -15,6 +18,15 @@ services:
         arguments: ['%env(REDIS_URL)%']
 
     App\Infrastructure\Cache\CacheVersionCounter: '@App\Infrastructure\Cache\RedisCacheVersionCounter'
+
+    App\Domain\Reservation\Service\ReservationExpirySettings:
+        arguments:
+            $enabled: '%env(bool:default:app.reservation_expiry_enabled:RESERVATION_EXPIRY_ENABLED)%'
+            $ttlSeconds: '%env(int:default:app.reservation_pending_ttl_seconds:RESERVATION_PENDING_TTL_SECONDS)%'
+
+    App\Infrastructure\Scheduler\MainScheduleProvider:
+        arguments:
+            $expiryScheduleEnabled: '%env(bool:default:app.reservation_expiry_schedule_enabled:RESERVATION_EXPIRY_SCHEDULE_ENABLED)%'
 
     App\Domain\User\Repository\UserRepository:
         tags: ['doctrine.repository_service']

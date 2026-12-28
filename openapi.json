@@ -961,7 +961,7 @@
                         }
                     },
                     "409": {
-                        "description": "Invalid payment state",
+                        "description": "Invalid payment state or reservation_expired",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -1400,7 +1400,7 @@
                     "Reservations"
                 ],
                 "summary": "POST /v1/reservations \u2014 make a new reservation.",
-                "description": "reservationID is a client-supplied UUID and idempotency key. Reuse it for retries. New reservations must start today or later in the application time zone; existing reservations can be retried after their start date.",
+                "description": "reservationID is a client-supplied UUID and idempotency key. Reuse it only for the same owner and stay. New reservations must start today or later in the application time zone; existing reservations can be retried after their start date.",
                 "operationId": "post_reservation_create",
                 "requestBody": {
                     "required": true,
@@ -1465,7 +1465,7 @@
                         }
                     },
                     "409": {
-                        "description": "Insufficient inventory or conflicting reservation",
+                        "description": "Insufficient inventory or reservation_id_reused for different stay details",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -1934,6 +1934,10 @@
                 "properties": {
                     "error": {
                         "type": "string"
+                    },
+                    "code": {
+                        "description": "Optional machine-readable domain error code",
+                        "type": "string"
                     }
                 },
                 "type": "object"
@@ -2393,7 +2397,8 @@
                     "status",
                     "totalPrice",
                     "createdAt",
-                    "updatedAt"
+                    "updatedAt",
+                    "expiresAt"
                 ],
                 "properties": {
                     "reservationId": {
@@ -2425,6 +2430,11 @@
                     },
                     "updatedAt": {
                         "type": "string"
+                    },
+                    "expiresAt": {
+                        "type": "string",
+                        "format": "date-time",
+                        "nullable": true
                     }
                 },
                 "type": "object"

@@ -69,12 +69,14 @@ CREATE TABLE room_type_inventory (
 Pre-populated 2 years out by a scheduled job (Symfony Messenger + cron, or a `symfony/scheduler` recurring message); extended daily as dates roll forward.
 
 ### `reservation`
-`id (= client-supplied reservationID, UUID), user_id, hotel_id, room_type_id, start_date, end_date, room_count, status, total_price, created_at, updated_at`
+`id (= client-supplied reservationID, UUID), user_id, hotel_id, room_type_id, start_date, end_date, room_count, status, total_price, created_at, updated_at, expires_at`
 `id` is the **primary key and the idempotency key** — no separate idempotency table needed.
 
 `user_id` references `app_user (id)` via `fk_reservation_user` with `ON DELETE RESTRICT`: users who hold reservations cannot be deleted, and direct writes cannot create orphaned reservations.
 
-`status` enum: `pending, paid, refunded, canceled, rejected`.
+`status` enum: `pending, paid, refunded, canceled, rejected, expired`. Once
+expiry is activated, every pending row has a deadline. Terminal and legacy
+rows may have a null `expires_at`.
 
 ### `reservation_report`
 `id (UUID), requested_by (FK app_user), period_from, period_to, status
@@ -136,7 +138,7 @@ Domain exceptions are mapped to HTTP codes in `DomainExceptionListener`
 
 ## 3. Concurrency & idempotency (the core of the system)
 
-**Double-click / retry protection:** `reservation.id` is client-generated (UUID v4 or v7) and is the primary key. `POST /v1/reservations` does an `INSERT ... ON CONFLICT (id) DO NOTHING`; if no row was inserted, fetch and return the existing reservation instead of erroring. This makes the endpoint safely retryable.
+**Double-click / retry protection:** `reservation.id` is client-generated (UUID v4 or v7) and is the primary key. `POST /v1/reservations` does an `INSERT ... ON CONFLICT (id) DO NOTHING`; if no row was inserted, return the existing reservation only to its owner and only for the same hotel, room type, dates and room count. Different owners receive 403 before stay comparison; changed stays receive `reservation_id_reused` (409). No retry modifies inventory or the deadline.
 
 **Concurrent booking protection (the last-room race):** Two layers, not one:
 
@@ -146,7 +148,7 @@ Domain exceptions are mapped to HTTP codes in `DomainExceptionListener`
    BEGIN;
    INSERT INTO reservation (...) VALUES (...)
    ON CONFLICT (id) DO NOTHING;
-   -- Stop here and return the existing row when the insert affected no rows.
+   -- If the insert affected no rows, check owner and stay before returning the existing row.
    -- Validate the start date and read the complete rate window for new rows.
    -- Set total_price to the calculated amount in integer cents.
    UPDATE room_type_inventory
@@ -170,6 +172,15 @@ window; an update affecting fewer rows than the number of stay nights rolls
 back together with the reservation insert.
 
 **Cancellation** decrements `total_reserved` in the same transactional pattern and sets `reservation.status = 'canceled'`.
+
+**Expiry:** when explicitly activated, PostgreSQL assigns new pending holds a
+configured deadline. Payment checks database wall-clock time after acquiring
+the reservation lock. The expiry job locks an overdue pending row, changes it
+to `expired`, releases every stay night, and records an availability-cache
+invalidation in one transaction. Cancellation of an expired reservation is a
+no-op. A separate retryable outbox dispatch bumps Redis after commit; outages
+can temporarily leave stale reads until a retry or the cache TTL. See
+[operations](operations.md) for staged activation and bounded job throughput.
 
 ## 4. Dynamic pricing
 

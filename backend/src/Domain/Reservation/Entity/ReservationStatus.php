@@ -15,4 +15,5 @@ enum ReservationStatus: string
     case Refunded = 'refunded';
     case Canceled = 'canceled';
     case Rejected = 'rejected';
+    case Expired = 'expired';
 }

@@ -10,12 +10,16 @@ use App\Domain\Reservation\Entity\ReservationStatus;
 use App\Domain\Reservation\Exception\InsufficientInventoryException;
 use App\Domain\Reservation\Exception\ReservationCancellationConflictException;
 use App\Domain\Reservation\Exception\ReservationNotFoundException;
+use App\Domain\Reservation\Exception\ReservationExpiredException;
+use App\Domain\Reservation\Exception\ReservationExpiryFailureException;
+use App\Domain\Reservation\Service\ReservationExpirySettings;
 use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\Exception as DbalException;
 use Doctrine\DBAL\Exception\DriverException;
 use Doctrine\DBAL\Exception\ForeignKeyConstraintViolationException;
 use Doctrine\DBAL\LockMode;
+use Doctrine\DBAL\ArrayParameterType;
 use Doctrine\Persistence\ManagerRegistry;
 use Symfony\Component\Uid\Uuid;
 
@@ -31,7 +35,7 @@ class ReservationRepository extends ServiceEntityRepository
     /** Postgres SQLSTATE for a CHECK constraint violation. */
     private const SQLSTATE_CHECK_VIOLATION = '23514';
 
-    public function __construct(ManagerRegistry $registry)
+    public function __construct(ManagerRegistry $registry, private readonly ReservationExpirySettings $expirySettings)
     {
         parent::__construct($registry, Reservation::class);
     }
@@ -81,15 +85,18 @@ class ReservationRepository extends ServiceEntityRepository
     public function create(Reservation $reservation, callable $calculateTotalPrice): Reservation
     {
         $conn = $this->getEntityManager()->getConnection();
+        $this->expirySettings->requireActivation($conn);
         $conn->beginTransaction();
 
         try {
+            // Round deadlines up to a whole second so DBAL can hydrate them without shortening the hold.
             $inserted = $conn->executeStatement(
                 <<<'SQL'
                     INSERT INTO reservation
-                        (id, user_id, hotel_id, room_type_id, start_date, end_date, room_count, status, total_price, created_at, updated_at)
+                        (id, user_id, hotel_id, room_type_id, start_date, end_date, room_count, status, total_price, created_at, updated_at, expires_at)
                     VALUES
-                        (:id, :userId, :hotelId, :roomTypeId, :startDate, :endDate, :roomCount, :status, :totalPrice, CURRENT_TIMESTAMP(0), CURRENT_TIMESTAMP(0))
+                        (:id, :userId, :hotelId, :roomTypeId, :startDate, :endDate, :roomCount, :status, :totalPrice, CURRENT_TIMESTAMP(0), CURRENT_TIMESTAMP(0),
+                         CASE WHEN :expiryEnabled = 1 THEN date_trunc('second', clock_timestamp()) + interval '1 second' + CAST(:ttlSeconds AS integer) * interval '1 second' ELSE NULL END)
                     ON CONFLICT (id) DO NOTHING
                     SQL,
                 [
@@ -102,6 +109,8 @@ class ReservationRepository extends ServiceEntityRepository
                     'roomCount' => $reservation->getRoomCount(),
                     'status' => $reservation->getStatus()->value,
                     'totalPrice' => $reservation->getTotalPrice(),
+                    'expiryEnabled' => (int) $this->expirySettings->enabled,
+                    'ttlSeconds' => $this->expirySettings->ttlSeconds,
                 ],
             );
 
@@ -212,7 +221,7 @@ class ReservationRepository extends ServiceEntityRepository
                 throw ReservationNotFoundException::forId($id);
             }
 
-            if (ReservationStatus::Canceled->value !== $row['status']) {
+            if (!in_array($row['status'], [ReservationStatus::Canceled->value, ReservationStatus::Expired->value], true)) {
                 $conn->executeStatement(
                     'UPDATE reservation SET status = :status, updated_at = CURRENT_TIMESTAMP(0) WHERE id = :id',
                     ['status' => ReservationStatus::Canceled->value, 'id' => $id->toRfc4122()],
@@ -262,6 +271,7 @@ class ReservationRepository extends ServiceEntityRepository
      * Idempotent when the reservation already has the same final status.
      *
      * @throws ReservationNotFoundException
+     * @throws ReservationExpiredException when the payment deadline has passed
      * @throws ReservationPaymentStateException when current status cannot
      *                                          transition to requested final status
      */
@@ -269,6 +279,7 @@ class ReservationRepository extends ServiceEntityRepository
     {
         $requestedStatus = $approved ? ReservationStatus::Paid : ReservationStatus::Rejected;
         $conn = $this->getEntityManager()->getConnection();
+        $this->expirySettings->requireActivation($conn);
         $conn->beginTransaction();
 
         try {
@@ -283,7 +294,18 @@ class ReservationRepository extends ServiceEntityRepository
 
             $currentStatus = ReservationStatus::from((string) $row['status']);
 
+            if (ReservationStatus::Expired === $currentStatus) {
+                throw new ReservationExpiredException();
+            }
             if (ReservationStatus::Pending === $currentStatus) {
+                if ($this->expirySettings->enabled) {
+                    if (null === $row['expires_at']) {
+                        throw new \RuntimeException('An active pending reservation has no expiry deadline.');
+                    }
+                    if (false !== $conn->fetchOne('SELECT 1 FROM reservation WHERE id = :id AND expires_at <= clock_timestamp()', ['id' => $id->toRfc4122()])) {
+                        throw new ReservationExpiredException();
+                    }
+                }
                 $conn->executeStatement(
                     'UPDATE reservation SET status = :status, updated_at = CURRENT_TIMESTAMP(0) WHERE id = :id',
                     ['status' => $requestedStatus->value, 'id' => $id->toRfc4122()],
@@ -306,6 +328,59 @@ class ReservationRepository extends ServiceEntityRepository
         $this->getEntityManager()->clear();
 
         return $this->find($id) ?? throw ReservationNotFoundException::forId($id);
+    }
+
+    /**
+     * @param list<string> $excludedIds
+     * @return string|null ID of an expired reservation, or null when no unlocked row remains
+     * @throws \LogicException when expiry is disabled
+     * @throws ReservationExpiryFailureException when releasing a selected reservation fails
+     */
+    public function expireNext(array $excludedIds): ?string
+    {
+        if (!$this->expirySettings->enabled) {
+            throw new \LogicException('Reservation expiry is disabled.');
+        }
+        $conn = $this->getEntityManager()->getConnection();
+        $this->expirySettings->requireActivation($conn);
+        $conn->beginTransaction();
+        $row = false;
+
+        try {
+            $sql = "SELECT * FROM reservation WHERE status = 'pending' AND expires_at <= clock_timestamp()";
+            $parameters = [];
+            $types = [];
+            if ([] !== $excludedIds) {
+                $sql .= ' AND id NOT IN (:excluded)';
+                $parameters['excluded'] = $excludedIds;
+                $types['excluded'] = ArrayParameterType::STRING;
+            }
+            $row = $conn->fetchAssociative($sql . ' ORDER BY expires_at, id LIMIT 1 FOR UPDATE SKIP LOCKED', $parameters, $types);
+            if (false === $row) {
+                $conn->commit();
+
+                return null;
+            }
+
+            $conn->executeStatement("UPDATE reservation SET status = 'expired', updated_at = clock_timestamp() WHERE id = :id", ['id' => $row['id']]);
+            $this->releaseInventory($conn, $row);
+            $conn->executeStatement(
+                'INSERT INTO reservation_expiry_cache_outbox (hotel_id, room_type_id) VALUES (:hotelId, :roomTypeId)',
+                ['hotelId' => (int) $row['hotel_id'], 'roomTypeId' => (int) $row['room_type_id']],
+            );
+            $conn->commit();
+        } catch (\Throwable $e) {
+            $conn->rollBack();
+            if (is_array($row)) {
+                throw new ReservationExpiryFailureException((string) $row['id'], $e);
+            }
+
+            throw $e;
+        }
+
+        $this->getEntityManager()->clear();
+
+        return (string) $row['id'];
     }
 
     /**
