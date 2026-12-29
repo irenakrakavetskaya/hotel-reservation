@@ -1,0 +1,23 @@
+{
+  "name": "Hotel reservation",
+  "image": "mcr.microsoft.com/devcontainers/base:ubuntu",
+  "features": {
+    "ghcr.io/devcontainers/features/docker-in-docker:2": {}
+  },
+  "forwardPorts": [8090],
+  "portsAttributes": {
+    "8090": { "label": "Hotel app", "onAutoForward": "notify" }
+  },
+  "secrets": {
+    "APP_SECRET": { "description": "Required. Symfony secret; generate with: openssl rand -hex 32" },
+    "JWT_PASSPHRASE": { "description": "Required. Protects the JWT signing key; generate with: openssl rand -hex 32" },
+    "POSTGRES_PASSWORD": { "description": "Recommended. Database password; set before the first start." },
+    "REPORT_DB_PASSWORD": { "description": "Recommended. Password of the read-only report role." },
+    "RABBITMQ_PASSWORD": { "description": "Recommended. Broker password; set before the first start." },
+    "CENTRIFUGO_API_KEY": { "description": "Recommended. Generate with: openssl rand -hex 32" },
+    "CENTRIFUGO_TOKEN_SECRET": { "description": "Recommended. At least 32 characters." },
+    "COPILOT_GITHUB_TOKEN": { "description": "Optional, assistant only. Token with Copilot Requests permission." },
+    "ASSISTANT_INTERNAL_SECRET": { "description": "Optional, assistant only. Generate with: openssl rand -hex 32" }
+  },
+  "postStartCommand": "bash .devcontainer/start.sh"
+}

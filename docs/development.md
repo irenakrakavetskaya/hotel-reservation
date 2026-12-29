@@ -49,6 +49,29 @@ Each `up` runs the migration service again; Doctrine applies only new migrations
 
 Existing running services are not stopped while migrations run. Migrations must therefore remain compatible with the currently running application.
 
+## GitHub Codespaces
+
+[`.devcontainer/`](../.devcontainer/devcontainer.json) runs the Compose stack as a private development demo. It is not production hosting: it runs `APP_ENV=dev` with debugging enabled, so keep port 8090 **private**.
+
+Add these under **Settings → Secrets and variables → Codespaces** before creating the codespace. Codespaces has secrets only, no variables. Generate random values with `openssl rand -hex 32`.
+
+| Secret | Needed | Notes |
+|---|---|---|
+| `APP_SECRET` | required | Symfony secret |
+| `JWT_PASSPHRASE` | required | protects the generated JWT key; if you change it, delete `backend/config/jwt/*.pem` |
+| `POSTGRES_PASSWORD`, `RABBITMQ_PASSWORD` | recommended | set before the first start; existing volumes keep the old value |
+| `REPORT_DB_PASSWORD` | recommended | read-only report role |
+| `CENTRIFUGO_API_KEY`, `CENTRIFUGO_TOKEN_SECRET` | recommended | replace the public development defaults |
+| `COPILOT_GITHUB_TOKEN`, `ASSISTANT_INTERNAL_SECRET` | optional | the assistant starts only when both are set; see [hotel assistant](hotel-assistant.md) |
+
+The stack starts automatically. To start it again, or after changing a secret and restarting the codespace, run `bash .devcontainer/start.sh`; do not use a plain `docker compose up`, which skips the codespace settings. Load demo data with:
+
+```bash
+docker compose -f docker/docker-compose.yml exec backend compose-entrypoint php bin/console app:demo:seed
+```
+
+The demo passwords are public, which is another reason to keep the port private.
+
 ## Local URLs
 
 | Service | Address |
