@@ -16,7 +16,7 @@ use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\Console\Style\SymfonyStyle;
 
 /** Bootstraps the first admin: `php bin/console app:user:promote you@example.com --role=ROLE_ADMIN`. */
-#[AsCommand(name: 'app:user:promote', description: 'Sets the elevated role of an existing user (ROLE_STAFF or ROLE_ADMIN).')]
+#[AsCommand(name: 'app:user:promote', description: 'Sets the elevated role of an existing user (ROLE_STAFF, ROLE_MANAGER or ROLE_ADMIN).')]
 final class PromoteUserCommand extends Command
 {
     public function __construct(private readonly UserRoleService $roles)
@@ -28,7 +28,7 @@ final class PromoteUserCommand extends Command
     {
         $this
             ->addArgument('email', InputArgument::REQUIRED, 'Email of an existing user')
-            ->addOption('role', null, InputOption::VALUE_REQUIRED, 'ROLE_STAFF or ROLE_ADMIN', 'ROLE_ADMIN');
+            ->addOption('role', null, InputOption::VALUE_REQUIRED, 'ROLE_STAFF, ROLE_MANAGER or ROLE_ADMIN', 'ROLE_ADMIN');
     }
 
     protected function execute(InputInterface $input, OutputInterface $output): int

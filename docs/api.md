@@ -99,13 +99,18 @@ A limited registration request returns `429` with a `Retry-After` header.
 
 ## Roles and user management
 
-`ROLE_ADMIN` inherits `ROLE_STAFF`.
+`ROLE_ADMIN` inherits `ROLE_MANAGER`, which inherits `ROLE_STAFF`. A manager
+currently has the same access as staff; only admins can manage users.
 
 ### List users
 
 ```http
-GET /v1/admin/users?search=&limit=&offset=
+GET /v1/admin/users?search=&role=&limit=&offset=
 ```
+
+Lists every account. `role` is optional: `ROLE_STAFF`, `ROLE_MANAGER`,
+`ROLE_ADMIN`, or `ROLE_USER` (accounts with no elevated role). Any other value
+returns `422`.
 
 ### Update user roles
 

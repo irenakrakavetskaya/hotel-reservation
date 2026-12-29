@@ -18,9 +18,9 @@ final class UserRoleService
     ) {}
 
     /** @return list<User> */
-    public function list(?string $search, int $limit, int $offset): array
+    public function list(?string $search, int $limit, int $offset, ?string $role = null): array
     {
-        return $this->users->search($search, $limit, $offset);
+        return $this->users->search($search, $limit, $offset, $role);
     }
 
     /** @param list<string> $roles */

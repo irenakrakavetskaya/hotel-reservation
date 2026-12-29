@@ -111,7 +111,9 @@ def main() -> int:
             elif file.suffix == ".php" and rel.startswith("backend/"):
                 fixer = root / "backend/vendor/bin/php-cs-fixer"
                 if fixer.is_file():
-                    run([str(fixer), "fix", "--quiet", str(file)], root, f"PHP-CS-Fixer {rel}")
+                    # Run from the repository root, so the backend's rules must be named explicitly.
+                    config = root / "backend/.php-cs-fixer.dist.php"
+                    run([str(fixer), "fix", "--quiet", "--using-cache=no", f"--config={config}", str(file)], root, f"PHP-CS-Fixer {rel}")
             elif file.suffix in {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs"} and rel.startswith("frontend/"):
                 eslint = root / "frontend/node_modules/.bin/eslint"
                 if eslint.is_file():

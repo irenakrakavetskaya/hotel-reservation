@@ -1948,6 +1948,8 @@ export interface operations {
                 search?: string;
                 limit?: number;
                 offset?: number;
+                /** @description Only accounts holding this role; ROLE_USER means no elevated role */
+                role?: "ROLE_USER" | "ROLE_STAFF" | "ROLE_MANAGER" | "ROLE_ADMIN";
             };
             header?: never;
             path?: never;
@@ -1973,6 +1975,13 @@ export interface operations {
             };
             /** @description Admin access required */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unknown role filter */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -15,7 +15,7 @@ use Symfony\Component\Security\Core\User\UserInterface;
 #[ORM\UniqueConstraint(name: 'uniq_app_user_email', columns: ['email'])]
 class User implements UserInterface, PasswordAuthenticatedUserInterface, AppUserInterface
 {
-    public const ASSIGNABLE_ROLES = ['ROLE_STAFF', 'ROLE_ADMIN'];
+    public const ASSIGNABLE_ROLES = ['ROLE_STAFF', 'ROLE_MANAGER', 'ROLE_ADMIN'];
 
     #[ORM\Id]
     #[ORM\GeneratedValue(strategy: 'IDENTITY')]

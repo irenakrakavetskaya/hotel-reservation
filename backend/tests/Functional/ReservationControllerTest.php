@@ -8,6 +8,7 @@ use App\Domain\User\Entity\User;
 use Doctrine\DBAL\Connection;
 use Doctrine\ORM\EntityManagerInterface;
 use Lexik\Bundle\JWTAuthenticationBundle\Services\JWTTokenManagerInterface;
+use PHPUnit\Framework\Attributes\TestWith;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 use Symfony\Component\PasswordHasher\Hasher\UserPasswordHasherInterface;
@@ -170,11 +171,13 @@ final class ReservationControllerTest extends WebTestCase
         self::assertResponseStatusCodeSame(403);
     }
 
-    public function testStaffCanCancelAnyUsersReservation(): void
+    #[TestWith(['ROLE_STAFF'])]
+    #[TestWith(['ROLE_MANAGER'])]
+    public function testStaffCanCancelAnyUsersReservation(string $role): void
     {
         $client = $this->client;
         ['userId' => $ownerId] = $this->createAuthenticatedUser('owner5@example.com');
-        ['token' => $staffToken] = $this->createAuthenticatedUser('staffer@example.com', ['ROLE_STAFF']);
+        ['token' => $staffToken] = $this->createAuthenticatedUser('staffer@example.com', [$role]);
         ['hotelId' => $hotelId, 'roomTypeId' => $roomTypeId] = $this->seedBookableRoomType();
         $reservationId = $this->seedReservation($ownerId, $hotelId, $roomTypeId, $this->date(30), $this->date(32), 1);
 

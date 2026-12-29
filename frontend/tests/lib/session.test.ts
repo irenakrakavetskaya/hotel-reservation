@@ -35,6 +35,8 @@ describe('decodeSession', () => {
 describe('role helpers', () => {
   it('treats admins as staff but not the reverse', () => {
     expect(isStaff({ roles: ['ROLE_STAFF'] })).toBe(true);
+    expect(isStaff({ roles: ['ROLE_MANAGER'] })).toBe(true);
+    expect(isAdmin({ roles: ['ROLE_MANAGER'] })).toBe(false);
     expect(isStaff({ roles: ['ROLE_ADMIN'] })).toBe(true);
     expect(isAdmin({ roles: ['ROLE_STAFF'] })).toBe(false);
     expect(isAdmin({ roles: ['ROLE_ADMIN'] })).toBe(true);

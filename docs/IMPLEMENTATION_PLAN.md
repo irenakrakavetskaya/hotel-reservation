@@ -35,10 +35,10 @@ change.
 ### `app_user`
 `id, email, roles (jsonb), password` — identity store for API authentication.
 `roles` always receives `ROLE_USER` at runtime. Public registration only ever
-creates `ROLE_USER`; `ROLE_STAFF` / `ROLE_ADMIN` are granted by an admin through
+creates `ROLE_USER`; `ROLE_STAFF` / `ROLE_MANAGER` / `ROLE_ADMIN` are granted by an admin through
 the user-management API (§2) or bootstrapped with
-`php bin/console app:user:promote <email> --role=ROLE_ADMIN|ROLE_STAFF`.
-Assignable roles are limited to `ROLE_STAFF` and `ROLE_ADMIN`
+`php bin/console app:user:promote <email> --role=ROLE_ADMIN|ROLE_MANAGER|ROLE_STAFF`.
+Assignable roles are limited to `ROLE_STAFF`, `ROLE_MANAGER` and `ROLE_ADMIN`
 (`User::ASSIGNABLE_ROLES`). No migration was needed: `roles` was already jsonb.
 
 ### `room_type`
@@ -122,16 +122,16 @@ The main design constraints are:
   user-scoped conversation history; the Go service cannot read or mutate
   reservations.
 
-Symfony Security uses `ROLE_USER`, `ROLE_STAFF`, and `ROLE_ADMIN`; admins inherit
-staff access. JWT authentication uses LexikJWTAuthenticationBundle. The API
+Symfony Security uses `ROLE_USER`, `ROLE_STAFF`, `ROLE_MANAGER`, and `ROLE_ADMIN`; admins inherit
+manager access, and managers inherit staff access. JWT authentication uses LexikJWTAuthenticationBundle. The API
 reloads current roles from the database for each request. Frontend role-based
 navigation reflects JWT claims at the next login, and existing Centrifugo
 connections remain valid until their short-lived token expires.
 
-`security.yaml` defines `role_hierarchy: ROLE_ADMIN: ROLE_STAFF`, so admins pass
+`security.yaml` defines `role_hierarchy: ROLE_ADMIN: ROLE_MANAGER` and `ROLE_MANAGER: ROLE_STAFF`, so admins and managers pass
 every staff check. The JWT payload is `{iat, exp, roles, username}` with a 1h
 TTL, and `User::getRoles()` returns the stored roles plus `ROLE_USER` (no
-hierarchy expansion), so the frontend treats `ROLE_ADMIN` as staff itself.
+hierarchy expansion), so the frontend treats `ROLE_ADMIN` and `ROLE_MANAGER` as staff itself.
 The frontend's JWT role display updates at the user's next login; the backend
 re-loads current roles from the DB on each request. Existing Centrifugo
 connections are not immediately revoked after logout or role changes: their
@@ -245,7 +245,7 @@ Routes under `frontend/app/admin/`:
 | `/admin/hotels`, `/new`, `/[hotelId]/edit` | staff, admin | hotel CRUD |
 | `/admin/hotels/[hotelId]/room-types` (+ `/new`, `/[id]/edit`) | staff, admin | room type CRUD |
 | `/admin/hotels/[hotelId]/rooms` (+ `/new`, `/[id]/edit`) | staff, admin | physical room CRUD |
-| `/admin/users` | admin only | search users, toggle `ROLE_STAFF` / `ROLE_ADMIN` |
+| `/admin/users` | admin only | list all accounts, search and filter by role, toggle `ROLE_STAFF` / `ROLE_MANAGER` / `ROLE_ADMIN` |
 | `/admin/reports` | staff, admin | generate reports, monitor status, download completed PDFs |
 
 Design decisions:

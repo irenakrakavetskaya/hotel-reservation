@@ -39,7 +39,8 @@ final class ReservationVoter extends Voter
             return false;
         }
 
-        if (in_array('ROLE_STAFF', $token->getRoleNames(), true) || in_array('ROLE_ADMIN', $token->getRoleNames(), true)) {
+        // Token role names are not expanded through role_hierarchy, so every staff-level role is listed.
+        if ([] !== array_intersect(['ROLE_STAFF', 'ROLE_MANAGER', 'ROLE_ADMIN'], $token->getRoleNames())) {
             return true;
         }
 

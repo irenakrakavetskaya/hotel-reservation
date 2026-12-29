@@ -27,7 +27,7 @@ export function isAdmin(session: Session | null): boolean {
 }
 
 export function isStaff(session: Session | null): boolean {
-  return isAdmin(session) || (session?.roles.includes('ROLE_STAFF') ?? false);
+  return isAdmin(session) || (session?.roles.some((role) => role === 'ROLE_STAFF' || role === 'ROLE_MANAGER') ?? false);
 }
 
 export async function getSession(): Promise<Session | null> {

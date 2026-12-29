@@ -136,6 +136,15 @@ describe('RoleToggles', () => {
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ roles: ['ROLE_STAFF'] });
   });
 
+  it('promotes staff to manager', async () => {
+    const fetchMock = respond(200, { id: 5, email: 'a@b.co', roles: ['ROLE_STAFF', 'ROLE_MANAGER', 'ROLE_USER'] });
+    render(<RoleToggles userId={5} email="a@b.co" roles={['ROLE_STAFF', 'ROLE_USER']} />);
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Manager role for a@b.co' }));
+
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'Manager role for a@b.co' })).toBeChecked());
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ roles: ['ROLE_STAFF', 'ROLE_MANAGER'] });
+  });
+
   it('shows the server error and keeps the previous state', async () => {
     respond(409, { error: 'You cannot remove your own admin role.' });
     render(<RoleToggles userId={1} email="me@b.co" roles={['ROLE_ADMIN', 'ROLE_USER']} />);

@@ -28,5 +28,11 @@ export const adminData = {
   roomType: (hotelId: number, id: number) => read<RoomType>(`/hotels/${hotelId}/room-types/${id}`),
   rooms: (hotelId: number) => read<Room[]>(`/hotels/${hotelId}/rooms`),
   room: (hotelId: number, id: number) => read<Room>(`/hotels/${hotelId}/rooms/${id}`),
-  users: (search?: string) => read<UserSummary[]>(`/admin/users${search ? `?${new URLSearchParams({ search })}` : ''}`),
+  users: ({ search, role, limit, offset }: { search?: string; role?: string; limit: number; offset: number }) =>
+    read<UserSummary[]>(`/admin/users?${new URLSearchParams({
+      ...(search && { search }),
+      ...(role && { role }),
+      limit: String(limit),
+      offset: String(offset),
+    })}`),
 };

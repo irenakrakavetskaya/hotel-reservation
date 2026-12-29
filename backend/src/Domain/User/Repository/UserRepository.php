@@ -6,6 +6,7 @@ namespace App\Domain\User\Repository;
 
 use App\Domain\User\Entity\User;
 use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
+use Doctrine\ORM\Query\ResultSetMappingBuilder;
 use Doctrine\Persistence\ManagerRegistry;
 
 /**
@@ -18,17 +19,48 @@ final class UserRepository extends ServiceEntityRepository
         parent::__construct($registry, User::class);
     }
 
-    /** @return list<User> */
-    public function search(?string $search, int $limit, int $offset): array
+    /**
+     * @param string|null $role an assignable role, or ROLE_USER for accounts without any elevated role
+     *
+     * @return list<User>
+     */
+    public function search(?string $search, int $limit, int $offset, ?string $role = null): array
     {
-        $qb = $this->createQueryBuilder('u')->orderBy('u.id', 'ASC')->setMaxResults($limit)->setFirstResult($offset);
+        // Native SQL because DQL has no jsonb containment operator.
+        $mapping = new ResultSetMappingBuilder($this->getEntityManager());
+        $mapping->addRootEntityFromClassMetadata(User::class, 'u');
+
+        $conditions = ['TRUE'];
+        $parameters = ['limit' => $limit, 'offset' => $offset];
         if (null !== $search) {
-            $qb->andWhere('u.email LIKE :search')
-                ->setParameter('search', '%' . addcslashes(mb_strtolower($search), '%_\\') . '%');
+            $conditions[] = 'u.email LIKE :search';
+            $parameters['search'] = '%' . addcslashes(mb_strtolower($search), '%_\\') . '%';
+        }
+        if ('ROLE_USER' === $role) {
+            // A plain account may be stored as [] or ["ROLE_USER"], so exclude elevated roles instead.
+            foreach (User::ASSIGNABLE_ROLES as $index => $elevated) {
+                $conditions[] = sprintf('NOT u.roles::jsonb @> CAST(:elevated%d AS jsonb)', $index);
+                $parameters['elevated' . $index] = json_encode([$elevated], JSON_THROW_ON_ERROR);
+            }
+        } elseif (null !== $role) {
+            $conditions[] = 'u.roles::jsonb @> CAST(:role AS jsonb)';
+            $parameters['role'] = json_encode([$role], JSON_THROW_ON_ERROR);
+        }
+
+        $query = $this->getEntityManager()->createNativeQuery(
+            sprintf(
+                'SELECT %s FROM app_user u WHERE %s ORDER BY u.id LIMIT :limit OFFSET :offset',
+                $mapping->generateSelectClause(),
+                implode(' AND ', $conditions),
+            ),
+            $mapping,
+        );
+        foreach ($parameters as $name => $value) {
+            $query->setParameter($name, $value);
         }
 
         /** @var list<User> */
-        return $qb->getQuery()->getResult();
+        return $query->getResult();
     }
 
     /** Counts admins while row-locking them, so concurrent demotions cannot both see "2 admins". */

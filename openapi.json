@@ -1906,6 +1906,20 @@
                             "type": "integer",
                             "default": 0
                         }
+                    },
+                    {
+                        "name": "role",
+                        "in": "query",
+                        "description": "Only accounts holding this role; ROLE_USER means no elevated role",
+                        "schema": {
+                            "type": "string",
+                            "enum": [
+                                "ROLE_USER",
+                                "ROLE_STAFF",
+                                "ROLE_MANAGER",
+                                "ROLE_ADMIN"
+                            ]
+                        }
                     }
                 ],
                 "responses": {
@@ -1921,6 +1935,9 @@
                                 }
                             }
                         }
+                    },
+                    "422": {
+                        "description": "Unknown role filter"
                     },
                     "401": {
                         "description": "Authentication required"

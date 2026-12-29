@@ -73,6 +73,40 @@ final class UserAdminControllerTest extends WebTestCase
         self::assertSame(['ROLE_USER'], $revoked['roles']);
     }
 
+    public function testAdminFiltersUsersByRole(): void
+    {
+        ['token' => $token] = $this->createUser('admin@example.com', ['ROLE_ADMIN']);
+        $this->createUser('manager@example.com', ['ROLE_STAFF', 'ROLE_MANAGER']);
+        $this->createUser('alice@example.com');
+        $this->createUser('bob@example.com', ['ROLE_USER']);
+
+        $plain = $this->call('GET', '/v1/admin/users?role=ROLE_USER', $token);
+        self::assertSame(['alice@example.com', 'bob@example.com'], array_column($plain, 'email'));
+
+        $managers = $this->call('GET', '/v1/admin/users?role=ROLE_MANAGER&search=example', $token);
+        self::assertSame(['manager@example.com'], array_column($managers, 'email'));
+
+        $this->call('GET', '/v1/admin/users?role=ROLE_SUPER', $token);
+        self::assertResponseStatusCodeSame(422);
+    }
+
+    public function testPromotedManagerKeepsStaffAccessWithoutUserManagement(): void
+    {
+        ['token' => $adminToken] = $this->createUser('admin@example.com', ['ROLE_ADMIN']);
+        ['token' => $token, 'id' => $id] = $this->createUser('staff@example.com', ['ROLE_STAFF']);
+
+        $promoted = $this->call('PUT', sprintf('/v1/admin/users/%d/roles', $id), $adminToken, ['roles' => ['ROLE_MANAGER']]);
+        self::assertResponseIsSuccessful();
+        self::assertContains('ROLE_MANAGER', $promoted['roles']);
+
+        // ROLE_STAFF is gone from the stored roles, so this passes only through the hierarchy.
+        $this->call('GET', '/v1/admin/api-doc', $token);
+        self::assertResponseIsSuccessful();
+
+        $this->call('GET', '/v1/admin/users', $token);
+        self::assertResponseStatusCodeSame(403);
+    }
+
     public function testInvalidRoleReturns422(): void
     {
         ['token' => $token] = $this->createUser('admin@example.com', ['ROLE_ADMIN']);

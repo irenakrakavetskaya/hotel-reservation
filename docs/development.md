@@ -77,6 +77,14 @@ cp backend/.env.example backend/.env.local
 
 Replace placeholder credentials and secrets. Keep `.env.local` uncommitted.
 
+Compose settings are listed in [`docker/.env.example`](../docker/.env.example). If `docker/.env` does not exist yet, copy the example to it:
+
+```bash
+cp -n docker/.env.example docker/.env
+```
+
+For running a service on the host, see also the examples in [`frontend/`](../frontend/.env.example), [`assistant/`](../assistant/.env.example) and [`report-worker/`](../report-worker/.env.example).
+
 Use matching credentials for PostgreSQL, RabbitMQ, and Centrifugo.
 
 The local Compose configuration accepts database and RabbitMQ credentials as raw components and encodes them when constructing connection URLs.
