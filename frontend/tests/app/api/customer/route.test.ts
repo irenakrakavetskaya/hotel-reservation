@@ -14,11 +14,11 @@ beforeEach(() => {
 });
 
 describe('customer proxy route', () => {
-  it('rejects paths and methods outside the reservation mutations without calling the API', async () => {
+  it('rejects paths and methods outside the allow-list without calling the API', async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
 
-    for (const path of [['hotels'], ['admin', 'users'], ['reservations', id], ['payments', id], ['reservations', 'abc']]) {
+    for (const path of [['hotels'], ['admin', 'users'], ['reservations', id], ['payments', id], ['assistant', 'history'], ['reservations', 'abc']]) {
       expect((await POST(post({}), ctx(...path))).status).toBe(404);
     }
     for (const path of [['reservations'], ['payments'], ['reservations', 'abc'], ['reservations', id, 'x']]) {
@@ -49,6 +49,22 @@ describe('customer proxy route', () => {
     expect(init.method).toBe('POST');
     expect(init.headers.Authorization).toBe('Bearer jwt-token');
     expect(init.body).toBe(JSON.stringify({ reservationID: id }));
+  });
+
+  it('forwards assistant messages only through the customer POST allow-list', async () => {
+    const body = { conversationId: id, message: 'Any rooms in Paris?' };
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ reply: 'Yes.' }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const response = await POST(post(body), ctx('assistant'));
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ reply: 'Yes.' });
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(String(url)).toMatch(/\/assistant$/);
+    expect(init.method).toBe('POST');
+    expect(init.headers.Authorization).toBe('Bearer jwt-token');
+    expect(init.body).toBe(JSON.stringify(body));
   });
 
   it('forwards cancellations and preserves upstream error statuses', async () => {

@@ -10,6 +10,100 @@
         }
     ],
     "paths": {
+        "/v1/assistant": {
+            "post": {
+                "tags": [
+                    "Assistant"
+                ],
+                "operationId": "post_assistant_reply",
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "required": [
+                                    "conversationId",
+                                    "message"
+                                ],
+                                "properties": {
+                                    "conversationId": {
+                                        "type": "string",
+                                        "format": "uuid"
+                                    },
+                                    "message": {
+                                        "type": "string",
+                                        "maxLength": 1000,
+                                        "minLength": 1
+                                    }
+                                },
+                                "type": "object"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "Assistant reply",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/AssistantResponse"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Invalid request; JSON problem details when requested",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HttpProblem"
+                                }
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "Per-user assistant usage limit exceeded",
+                        "headers": {
+                            "Retry-After": {
+                                "schema": {
+                                    "type": "integer"
+                                }
+                            }
+                        }
+                    },
+                    "503": {
+                        "description": "Assistant service unavailable",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "required": [
+                                        "error"
+                                    ],
+                                    "properties": {
+                                        "error": {
+                                            "type": "string"
+                                        }
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Authentication required"
+                    },
+                    "403": {
+                        "description": "Access denied"
+                    }
+                },
+                "security": [
+                    {
+                        "Bearer": []
+                    }
+                ]
+            }
+        },
         "/v1/hotels": {
             "get": {
                 "tags": [
@@ -2074,6 +2168,26 @@
                 },
                 "type": "object"
             },
+            "AssistantRequest": {
+                "required": [
+                    "conversationId",
+                    "message"
+                ],
+                "properties": {
+                    "conversationId": {
+                        "type": "string",
+                        "format": "uuid",
+                        "default": ""
+                    },
+                    "message": {
+                        "type": "string",
+                        "default": "",
+                        "maxLength": 1000,
+                        "minLength": 1
+                    }
+                },
+                "type": "object"
+            },
             "HotelRequest": {
                 "required": [
                     "name",
@@ -2244,6 +2358,17 @@
                             "type": "string"
                         },
                         "default": []
+                    }
+                },
+                "type": "object"
+            },
+            "AssistantResponse": {
+                "required": [
+                    "reply"
+                ],
+                "properties": {
+                    "reply": {
+                        "type": "string"
                     }
                 },
                 "type": "object"
@@ -2508,6 +2633,9 @@
         }
     },
     "tags": [
+        {
+            "name": "Assistant"
+        },
         {
             "name": "Hotels"
         },

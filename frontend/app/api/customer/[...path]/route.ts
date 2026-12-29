@@ -7,7 +7,7 @@ import { getAccessToken } from '../../../../lib/server-api';
 // Only customer reservation mutations are reachable; the backend still authorizes every call.
 const UUID = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}';
 const ROUTES: Record<string, RegExp> = {
-  POST: /^(reservations|payments)$/,
+  POST: /^(reservations|payments|assistant)$/,
   DELETE: new RegExp(`^reservations/${UUID}$`),
 };
 

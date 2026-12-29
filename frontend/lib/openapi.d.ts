@@ -4,6 +4,22 @@
  */
 
 export interface paths {
+    "/v1/assistant": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["post_assistant_reply"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/hotels": {
         parameters: {
             query?: never;
@@ -363,6 +379,15 @@ export interface components {
                 price: number | null;
             }[];
         };
+        AssistantRequest: {
+            /**
+             * Format: uuid
+             * @default
+             */
+            conversationId: string;
+            /** @default  */
+            message: string;
+        };
         HotelRequest: {
             name: string;
             address: string;
@@ -410,6 +435,9 @@ export interface components {
         UpdateUserRolesRequest: {
             /** @default [] */
             roles: string[];
+        };
+        AssistantResponse: {
+            reply: string;
         };
         HotelResponse: {
             id: number;
@@ -481,6 +509,76 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    post_assistant_reply: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: uuid */
+                    conversationId: string;
+                    message: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Assistant reply */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssistantResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Access denied */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid request; JSON problem details when requested */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpProblem"];
+                };
+            };
+            /** @description Per-user assistant usage limit exceeded */
+            429: {
+                headers: {
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Assistant service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        error: string;
+                    };
+                };
+            };
+        };
+    };
     get_hotel_list: {
         parameters: {
             query?: {

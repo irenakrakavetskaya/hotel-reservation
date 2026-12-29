@@ -1,3 +1,5 @@
+import type { components } from './openapi';
+
 export type Hotel = {
   id: number;
   name: string;
@@ -86,6 +88,8 @@ export type ReservationReport = {
   createdAt: string;
   finishedAt: string | null;
 };
+
+export type AssistantReply = components['schemas']['AssistantResponse'];
 
 export type AuthUser = {
   id: number;
@@ -209,6 +213,13 @@ export const hotelApi = {
 const CUSTOMER_PROXY = '/api/customer';
 
 export const customerApi = {
+  assistantReply(conversationId: string, message: string) {
+    return apiFetch<AssistantReply>('/assistant', {
+      baseUrl: CUSTOMER_PROXY,
+      method: 'POST',
+      body: JSON.stringify({ conversationId, message }),
+    });
+  },
   createReservation(input: {
     reservationID: string;
     hotelID: number;

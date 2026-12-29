@@ -232,6 +232,38 @@ DELETE /v1/reservations/{id}
 Canceling an expired reservation returns it unchanged and does not release
 inventory again.
 
+## Hotel assistant
+
+The read-only hotel assistant requires an authenticated `ROLE_USER` bearer
+token. It can answer questions about hotels, room types, availability, and
+prices; it cannot create or inspect reservations, take payments, or cancel
+bookings.
+
+```http
+POST /v1/assistant
+Content-Type: application/json
+Authorization: Bearer <token>
+```
+
+```json
+{
+  "conversationId": "<uuid>",
+  "message": "Do you have a room for two in Paris next weekend?"
+}
+```
+
+`message` must contain 1–1,000 characters. A successful request returns
+`{"reply":"..."}`. Symfony keeps at most five question/answer exchanges for
+30 minutes, scoped to both the authenticated user and conversation UUID.
+Requests are limited to 10 per minute and 100 per day per user; a limited
+request returns `429` with `Retry-After`. If the internal assistant service is
+unavailable, the API returns `503`.
+
+Messages are sent to GitHub Copilot and its model provider. Do not include
+personal, payment, or other sensitive information. Model answers are
+informational; availability and prices should be rechecked on the room page
+before booking.
+
 ## Reservation reports
 
 The report API is staff-only.

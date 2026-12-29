@@ -12,6 +12,14 @@ framework:
             policy: sliding_window
             limit: 10
             interval: '15 minutes'
+        assistant_minute:
+            policy: sliding_window
+            limit: 10
+            interval: '1 minute'
+        assistant_day:
+            policy: sliding_window
+            limit: 100
+            interval: '1 day'
 # Required for WebTestCase/KernelTestCase (self::getContainer(), static::createClient())
 # used by every functional test under tests/Functional — without this, the
 # "test.service_container" service doesn't exist.
@@ -25,6 +33,14 @@ when@test:
                 cache.rate_limiter_test:
                     adapter: cache.adapter.filesystem
                     public: true
+                # Conversation history must survive multiple functional-test requests.
+                cache.assistant_history_test:
+                    adapter: cache.adapter.filesystem
+                    public: true
         rate_limiter:
             register:
+                cache_pool: cache.rate_limiter_test
+            assistant_minute:
+                cache_pool: cache.rate_limiter_test
+            assistant_day:
                 cache_pool: cache.rate_limiter_test

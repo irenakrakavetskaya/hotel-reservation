@@ -68,6 +68,7 @@ final class RouteAuthorizationMatrixTest extends WebTestCase
         yield 'create reservation' => ['POST', '/v1/reservations'];
         yield 'cancel reservation' => ['DELETE', '/v1/reservations/' . self::UUID];
         yield 'pay reservation' => ['POST', '/v1/payments'];
+        yield 'assistant chat' => ['POST', '/v1/assistant'];
     }
 
     #[DataProvider('staffOrAdminRoutes')]

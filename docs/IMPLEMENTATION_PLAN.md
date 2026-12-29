@@ -100,8 +100,8 @@ is expected and handled idempotently.
 
 The current Symfony API is rooted at `/v1`. It covers authentication and
 registration, hotel and room management, availability, reservations, mock
-payments, staff user management, and asynchronous reports. The complete route
-list, request/response examples, and access rules are maintained in
+payments, the read-only hotel assistant, staff user management, and
+asynchronous reports. The complete route list, request/response examples, and access rules are maintained in
 [docs/api.md](api.md) and the generated root OpenAPI schema.
 
 The main design constraints are:
@@ -117,6 +117,10 @@ The main design constraints are:
   exactly once.
 - Reports are staff-facing asynchronous jobs. Their counts and paid totals
   reflect current reservation state, not historical revenue.
+- The assistant is a `ROLE_USER` feature for hotel, room-type, availability,
+  and price questions only. Symfony owns authentication, per-user limits, and
+  user-scoped conversation history; the Go service cannot read or mutate
+  reservations.
 
 Symfony Security uses `ROLE_USER`, `ROLE_STAFF`, and `ROLE_ADMIN`; admins inherit
 staff access. JWT authentication uses LexikJWTAuthenticationBundle. The API
@@ -225,6 +229,9 @@ described in [docs/architecture.md](architecture.md) and
   currently used. Keep the booking action disabled while a request is in
   flight; this is a UX safeguard, while the idempotency key and database
   constraint provide correctness.
+- The optional hotel assistant is available at `/assistant` to signed-in
+  users when `ASSISTANT_ENABLED=1`. Browser mutations use the same-origin
+  customer API proxy; the Copilot token remains in the Go service.
 
 ### 6.1 Admin panel (implemented)
 

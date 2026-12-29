@@ -48,6 +48,8 @@ services:
       CENTRIFUGO_URL: http://centrifugo:8000
       CENTRIFUGO_API_KEY: ${CENTRIFUGO_API_KEY:-local-development-api-key}
       CENTRIFUGO_TOKEN_SECRET: ${CENTRIFUGO_TOKEN_SECRET:-local-development-token-secret-not-for-production}
+      ASSISTANT_SERVICE_URL: ${ASSISTANT_SERVICE_URL:-http://assistant:3001}
+      ASSISTANT_INTERNAL_SECRET: ${ASSISTANT_INTERNAL_SECRET:-}
     volumes:
       - ../backend:/app
       - backend_vendor:/app/vendor
@@ -71,6 +73,7 @@ services:
       NEXT_PUBLIC_API_URL: http://localhost:${HTTP_PORT:-8090}/v1
       API_SERVER_URL: http://nginx/v1
       AUTH_COOKIE_SECURE: ${AUTH_COOKIE_SECURE:-false}
+      ASSISTANT_ENABLED: ${ASSISTANT_ENABLED:-0}
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -256,6 +259,17 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
+
+  assistant:
+    build: ../assistant
+    profiles: [assistant]
+    restart: unless-stopped
+    environment:
+      COPILOT_GITHUB_TOKEN: ${COPILOT_GITHUB_TOKEN:-}
+      ASSISTANT_INTERNAL_SECRET: ${ASSISTANT_INTERNAL_SECRET:-}
+      ASSISTANT_MODEL: ${ASSISTANT_MODEL:-claude-haiku-5.5}
+      HOTEL_API_URL: http://nginx
+    depends_on: [nginx]
 
 volumes:
   postgres_data:

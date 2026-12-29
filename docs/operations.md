@@ -90,6 +90,40 @@ Redis also supports rate limiting and scheduler state. Cache generations are inc
 
 If the scheduler reports a checkpoint-save failure, inspect recent scheduler and Redis logs and check Redis connectivity and capacity before restarting the consumer. Do not flush Redis or delete the scheduler checkpoint to silence the error: the checkpoint controls catch-up of missed jobs.
 
+## Optional hotel assistant
+
+The AI assistant is an opt-in Compose profile with no published port. To run
+it, set `ASSISTANT_ENABLED=1`, `COPILOT_GITHUB_TOKEN`, and
+`ASSISTANT_INTERNAL_SECRET` in the uncommitted Compose environment. Symfony
+and the assistant must receive the same internal secret. The Copilot token
+must be supplied only to the assistant container. Set `ASSISTANT_MODEL` only
+to a model ID currently available to the configured Copilot account.
+
+The API permits 10 messages per user per minute and 100 per user per day.
+These request limits bound usage but do not guarantee a spending cap. Monitor
+Copilot usage and current model pricing independently. Model answers are not
+booking guarantees; users must recheck current availability and price.
+
+Symfony caches at most five exchanges per user/conversation for 30 minutes.
+Messages are sent to GitHub Copilot and its model provider; provider
+processing and retention are governed by their current terms. The UI advises
+users not to enter personal or payment details. Do not add prompts or replies
+to application logs.
+
+To disable the feature, set `ASSISTANT_ENABLED=0`, recreate the frontend so it
+hides the page/link, and stop the optional assistant service:
+
+```bash
+dc --profile assistant stop assistant
+dc up -d --force-recreate frontend
+```
+
+The authenticated API remains protected and returns `503` while the Go
+service is unavailable. To rotate the internal secret, update it for both
+backend and assistant at the same time and recreate both services. Rotate the
+Copilot token in the assistant container only. Never put either secret in a
+Docker build argument or a logged command.
+
 ## Reservation expiry activation and recovery
 
 Expiry is disabled by default. `RESERVATION_PENDING_TTL_SECONDS` defaults to

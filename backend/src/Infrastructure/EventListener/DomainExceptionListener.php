@@ -20,6 +20,7 @@ use App\Domain\Reservation\Exception\ReservationOwnershipException;
 use App\Domain\Reservation\Exception\ReservationExpiredException;
 use App\Domain\Report\Exception\ReportNotFoundException;
 use App\Domain\Report\Exception\ReportNotReadyException;
+use App\Domain\Assistant\Exception\AssistantUnavailableException;
 use App\Domain\User\Exception\RoleChangeNotAllowedException;
 use App\Domain\User\Exception\UserAlreadyExistsException;
 use App\Domain\User\Exception\UserNotFoundException;
@@ -63,6 +64,7 @@ final class DomainExceptionListener
             $exception instanceof UserAlreadyExistsException => Response::HTTP_CONFLICT,
             $exception instanceof UserNotFoundException => Response::HTTP_NOT_FOUND,
             $exception instanceof RoleChangeNotAllowedException => Response::HTTP_CONFLICT,
+            $exception instanceof AssistantUnavailableException => Response::HTTP_SERVICE_UNAVAILABLE,
             default => null,
         };
 

@@ -15,13 +15,17 @@ async function renderNav() {
   render(await AuthNav());
 }
 
-beforeEach(() => getAccessToken.mockReset());
+beforeEach(() => {
+  getAccessToken.mockReset();
+  vi.stubEnv('ASSISTANT_ENABLED', '0');
+});
 
 describe('AuthNav', () => {
   it('shows sign-in and register links to anonymous visitors', async () => {
     getAccessToken.mockResolvedValue(null);
     await renderNav();
     expect(screen.getByRole('link', { name: 'Sign in' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Assistant' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Admin' })).not.toBeInTheDocument();
   });
 
@@ -37,5 +41,12 @@ describe('AuthNav', () => {
     await renderNav();
     expect(screen.getByRole('link', { name: 'Reservations' })).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Admin' })).not.toBeInTheDocument();
+  });
+
+  it('shows the assistant link to signed-in users only when enabled', async () => {
+    vi.stubEnv('ASSISTANT_ENABLED', '1');
+    getAccessToken.mockResolvedValue(jwt(['ROLE_USER']));
+    await renderNav();
+    expect(screen.getByRole('link', { name: 'Assistant' })).toHaveAttribute('href', '/assistant');
   });
 });

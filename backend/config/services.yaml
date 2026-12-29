@@ -3,6 +3,8 @@ parameters:
     app.reservation_expiry_enabled: '0'
     app.reservation_expiry_schedule_enabled: '0'
     app.reservation_pending_ttl_seconds: '900'
+    app.assistant_internal_secret: ''
+    app.assistant_service_url: 'http://127.0.0.1:3001'
 
 services:
     _defaults:
@@ -44,6 +46,28 @@ services:
             $apiKey: '%env(CENTRIFUGO_API_KEY)%'
             $tokenSecret: '%env(CENTRIFUGO_TOKEN_SECRET)%'
 
+    App\Domain\Assistant\Service\AssistantClient:
+        arguments:
+            $internalSecret: '%env(default:app.assistant_internal_secret:ASSISTANT_INTERNAL_SECRET)%'
+            $serviceUrl: '%env(default:app.assistant_service_url:ASSISTANT_SERVICE_URL)%'
+
+    App\Domain\Assistant\Service\AssistantResponderInterface: '@App\Domain\Assistant\Service\AssistantClient'
+
+    App\Domain\Assistant\Service\AssistantService:
+        arguments:
+            $cache: '@cache.app'
+            $minuteLimiter: '@limiter.assistant_minute'
+            $dayLimiter: '@limiter.assistant_day'
+
 when@test:
     services:
         App\Infrastructure\Cache\CacheVersionCounter: '@App\Infrastructure\Cache\ArrayCacheVersionCounter'
+        App\Domain\Assistant\Service\AssistantService:
+            autowire: true
+            arguments:
+                $cache: '@cache.assistant_history_test'
+                $minuteLimiter: '@limiter.assistant_minute'
+                $dayLimiter: '@limiter.assistant_day'
+        App\Domain\Assistant\Service\AssistantResponderInterface:
+            alias: App\Domain\Assistant\Service\AssistantClient
+            public: true

@@ -138,7 +138,22 @@ php bin/console doctrine:migrations:migrate
 
 Backend integration tests truncate database tables.
 
-Always use a dedicated `*_test` database:
+Always use a dedicated `*_test` database. The Compose migration service
+updates the development database, not the test database. Apply pending
+migrations to the test database before running tests or the pre-push hook.
+For the default local database configuration, from `backend/`:
+
+```bash
+(
+  unset APP_DB_USER APP_DB_PASSWORD APP_DB_NAME
+  export APP_ENV=test
+  export DATABASE_URL='postgresql://hotel:hotel@127.0.0.1:5432/hotel_reservations_test?serverVersion=18&charset=utf8'
+  php bin/console doctrine:migrations:migrate --no-interaction
+)
+```
+
+Adjust the URL if your dedicated test database uses different connection
+settings. Then run:
 
 ```bash
 composer test
@@ -190,10 +205,37 @@ They are located in `frontend/tests/` and mirror the source tree (`*.test.ts(x)`
 - `/register` — registration.
 - `/login` — login.
 - `/reservations` — reservation history and actions.
+- `/assistant` — optional AI hotel assistant; visible to signed-in users when enabled.
 - `/admin` — staff management.
 - `/admin/reports` — PDF reports.
 
 JWTs are never stored in browser local storage. Next.js route handlers keep JWTs in an HttpOnly, SameSite=Lax cookie and redirect successful authentication to `/reservations`.
+
+## Optional hotel assistant
+
+The assistant runs in a separate Go module and is disabled by default. Local
+development uses Go 1.27.4 or later for `assistant/`:
+
+```bash
+(cd assistant/cmd/assistant && go tool bundler)
+(cd assistant && go test ./... && go vet ./...)
+```
+
+To enable the Compose service, configure `ASSISTANT_ENABLED=1`,
+`COPILOT_GITHUB_TOKEN`, and a strong `ASSISTANT_INTERNAL_SECRET` in an
+uncommitted local Compose environment file. The same internal secret is passed
+to Symfony and the assistant; the GitHub token is passed only to the Go
+service. Do not put either secret in frontend variables, source, or logs.
+
+Start the optional assistant profile from the repository root:
+
+```bash
+dc --profile assistant up -d --build assistant
+```
+
+The service has no published port. If the profile or Copilot token is
+unavailable, assistant requests return `503`. Do not call the live model as
+part of routine tests; the Go, Symfony, and frontend suites use stubs.
 
 ## Report worker
 

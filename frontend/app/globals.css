@@ -117,6 +117,20 @@ button:hover { background: #0b554e; }
 .signal-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; border-top: 1px solid var(--line); padding-top: 26px; }
 .signal-row div { display: grid; gap: 8px; }
 .signal-row span { color: var(--muted); }
+.assistant-chat { display: grid; gap: 18px; max-width: 800px; margin: 0 auto 72px; }
+.assistant-chat__notice { margin: 0; color: var(--muted); font-size: 0.9rem; line-height: 1.5; }
+.assistant-chat__messages { display: grid; gap: 12px; min-height: 120px; margin: 0; padding: 0; list-style: none; }
+.assistant-chat__message { max-width: 90%; padding: 16px 18px; background: var(--panel); border: 1px solid var(--line); overflow-wrap: anywhere; }
+.assistant-chat__message--user { justify-self: end; background: rgba(15, 107, 98, 0.08); }
+.assistant-chat__message strong { color: var(--teal); font-size: 0.8rem; }
+.assistant-chat__message p { margin: 8px 0 0; line-height: 1.55; white-space: pre-wrap; }
+.assistant-chat__message a, .assistant-chat__error a { color: var(--teal); font-weight: 700; }
+.assistant-chat__form { display: grid; gap: 10px; padding: 20px; background: var(--panel); border: 1px solid var(--line); }
+.assistant-chat__form textarea { width: 100%; min-height: 90px; resize: vertical; border: 1px solid var(--line); padding: 12px; background: transparent; color: var(--ink); font: inherit; }
+.assistant-chat__form-footer { display: flex; justify-content: space-between; align-items: center; color: var(--muted); font-size: 0.85rem; }
+.assistant-chat__form button:disabled { cursor: not-allowed; opacity: 0.6; }
+.assistant-chat__error { margin: 0; color: #a43e32; }
+.assistant-chat__pending { margin: 0; color: var(--muted); }
 
 @media (max-width: 760px) {
   .page-shell { padding: 20px 18px 42px; }
@@ -131,6 +145,7 @@ button:hover { background: #0b554e; }
   .booking-confirmation { display: grid; }
   .reservation-card__header, .reservation-details { grid-template-columns: 1fr; }
   .reservation-card__header { display: grid; }
+  .assistant-chat__message { max-width: 100%; }
 }
 
 .search-field { position: relative; }

@@ -13,6 +13,7 @@ reservation reports.
 - Create reservations with idempotent request handling.
 - View reservation history.
 - Process mock payments and cancel reservations.
+- Optionally use a read-only AI assistant for hotel, availability, and price questions.
 
 ### Staff and Administration
 - Manage hotels, physical rooms, room types, and inventory.
@@ -154,6 +155,14 @@ dc down
 
 To stop the services without removing persistent volumes, do not add `-v`.
 
+### Optional Hotel AI Assistant
+
+Signed-in customers can use the optional, read-only assistant to explore
+hotels, availability, and prices. It is disabled by default and uses GitHub
+Copilot; it cannot make or manage reservations. See the
+[Hotel AI Assistant guide](docs/hotel-assistant.md) for setup, usage, privacy,
+and costs.
+
 ## Coding Agent
 
 The local [Go coding agent](coding-agent/) uses the GitHub Copilot SDK to
@@ -245,6 +254,7 @@ See:
   - [Architecture](docs/architecture.md) — Domain boundaries, key flows, and consistency.
   - [Development](docs/development.md) — Local configuration, development, testing, and Git hooks.
   - [API](docs/api.md) — Current endpoints, authentication, and OpenAPI.
+  - [Hotel AI Assistant](docs/hotel-assistant.md) — Optional assistant setup, usage, privacy, and operations.
   - [CI/CD](docs/ci-cd.md) — Current pipelines, image publishing, and release validation.
   - [Deployment](docs/deployment.md) — Deployment is not enabled; prerequisites and enablement status.
   - [Operations](docs/operations.md) — Local operations, monitoring, and report processing.

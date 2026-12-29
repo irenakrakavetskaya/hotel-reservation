@@ -4,7 +4,9 @@
 
 The Hotel Reservation System is a modular hotel reservation platform for browsing hotels and rooms, checking availability, booking stays, processing mock payments, managing inventory, and generating reservation reports.
 
-The application consists of a Symfony modular monolith, a Next.js frontend, and a separate Go worker for asynchronous PDF generation.
+The application consists of a Symfony modular monolith, a Next.js frontend,
+a Go worker for asynchronous PDF generation, and an optional Go assistant
+service using the Copilot SDK.
 
 ## Technology stack
 
@@ -16,7 +18,8 @@ The application consists of a Symfony modular monolith, a Next.js frontend, and 
 | Frontend | Next.js 16, React 19, TypeScript |
 | Reverse proxy | Nginx |
 | Message broker | RabbitMQ |
-| PDF generation | Go worker |
+| Background reports | Go worker |
+| Hotel assistant | Go service, Copilot SDK |
 | Real-time notifications | Centrifugo WebSockets |
 | Local infrastructure | Docker Compose |
 
@@ -24,7 +27,7 @@ The application consists of a Symfony modular monolith, a Next.js frontend, and 
 
 The backend follows a modular monolith architecture. Domain code is organized under:
 
-`backend/src/Domain/{Hotel,Reservation,Rate,Payment,User,Report}`
+`backend/src/Domain/{Hotel,Reservation,Rate,Payment,User,Report,Assistant}`
 
 The main domain modules are:
 
@@ -34,6 +37,8 @@ The main domain modules are:
 - **Payment** — mock payment processing.
 - **User** — authentication, users, and roles.
 - **Report** — report generation and processing.
+- **Assistant** — authenticated assistant requests, user-scoped short-lived
+  conversation history, rate limits, and the internal Go service client.
 
 These modules belong to one Symfony application rather than independently deployed services.
 
@@ -62,6 +67,18 @@ Cache entries are invalidated or refreshed only after successful database writes
 Next.js route handlers store JWTs in an HttpOnly, SameSite=Lax cookie. JWTs are never stored in browser local storage.
 
 The API reloads current user roles from the database for each request. The frontend reflects role changes at the next login because roles are also included in the JWT.
+
+### Hotel assistant
+
+When enabled, the customer chat at `/assistant` sends messages through the
+same-origin Next.js proxy. Symfony authenticates and rate-limits each request,
+keeps the last five exchanges in Redis for 30 minutes under a
+user-and-conversation-scoped key, and calls the internal Go service using a
+shared secret. The Go service uses only public hotel, room-type, and
+availability APIs as Copilot tools; it has no reservation tools and no
+published Compose port. The GitHub token is available only to the Go service.
+The feature is disabled unless the Compose profile and frontend feature flag
+are enabled.
 
 ### Asynchronous report generation
 
@@ -92,6 +109,7 @@ WebSocket messages are notifications, not the source of truth.
 - Reservation IDs provide idempotency.
 - Stay dates use half-open intervals.
 - Report generation is asynchronous.
+- The assistant is read-only and never receives reservation data.
 - WebSocket notifications are reconciled against authoritative HTTP responses.
 
 ## Related documentation
