@@ -67,8 +67,9 @@ describe('SearchForm', () => {
   it('requires destination and check-out', async () => {
     render(<SearchForm hotels={hotels} />);
     await submit();
-    expect(screen.getByText('Enter a destination.')).toBeInTheDocument();
-    expect(screen.getByText('Select a check-out date.')).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveFocus();
+    expect(screen.getByRole('link', { name: 'Enter a destination.' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Select a check-out date.' })).toBeInTheDocument();
     expect(router.push).not.toHaveBeenCalled();
   });
 
@@ -95,8 +96,8 @@ describe('SearchForm', () => {
     await userEvent.type(checkIn(), '2026-10-01');
     await userEvent.type(checkOut(), '2026-10-01');
     await submit();
-    expect(screen.getByText('Check-in cannot be in the past.')).toBeInTheDocument();
-    expect(screen.getByText('Check-out must be after check-in.')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Check-in cannot be in the past.' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Check-out must be after check-in.' })).toBeInTheDocument();
   });
 
   it('navigates to the hotel with the dates for a valid search (case-insensitive)', async () => {

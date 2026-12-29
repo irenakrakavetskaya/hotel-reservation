@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { ApiError } from '../../../../../lib/api';
+import { formatPrice } from '../../../../../lib/format';
 import { getAccessToken, getHotel, getRoomType } from '../../../../../lib/server-api';
 import BookingForm from './BookingForm';
 
@@ -9,10 +10,6 @@ export const dynamic = 'force-dynamic';
 type RoomTypePageProps = {
   params: Promise<{ hotelId: string; roomTypeId: string }>;
 };
-
-function formatPrice(priceInCents: number): string {
-  return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(priceInCents / 100);
-}
 
 export default async function RoomTypeDetailPage({ params }: RoomTypePageProps) {
   const routeParams = await params;
@@ -42,9 +39,9 @@ export default async function RoomTypeDetailPage({ params }: RoomTypePageProps) 
           {roomType.amenities.length > 0 && <ul className="amenity-list">{roomType.amenities.map((amenity) => <li key={amenity}>{amenity}</li>)}</ul>}
         </div>
         <aside className="booking-panel booking-panel--summary">
-          <p className="eyebrow">Starting rate</p>
+          <p className="eyebrow">Base rate</p>
           <strong>{formatPrice(roomType.basePrice)} <span>/ night</span></strong>
-          <p>Up to {roomType.maxOccupancy} guests</p>
+          <p>Up to {roomType.maxOccupancy} guests. Check your dates below for the exact price.</p>
         </aside>
       </section>
       <BookingForm hotel={hotel} roomType={roomType} isSignedIn={Boolean(await getAccessToken())} />

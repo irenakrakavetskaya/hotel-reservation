@@ -1,8 +1,10 @@
 'use client';
 
 import Link from 'next/link';
-import { useReducer } from 'react';
+import { useId, useReducer, useState } from 'react';
 import AuthModal from '../../../../../components/AuthModal';
+import ErrorSummary from '../../../../../components/ErrorSummary';
+import { formatPrice, formatStayDate, formatStayRange } from '../../../../../lib/format';
 import { clearReservationKey, getOrCreateReservationKey } from '../../../../../lib/reservation-key';
 import { bookingReducer, type BookingState } from '../../../../../lib/booking-reducer';
 import { ApiError, customerApi, hotelApi, type Availability, type RoomType, type Hotel } from '../../../../../lib/api';
@@ -25,9 +27,18 @@ function dateAfter(days: number): string {
   return `${date.getFullYear()}-${month}-${day}`;
 }
 
-function formatPrice(priceInCents: number | null): string {
-  if (priceInCents === null) return 'Price unavailable';
-  return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(priceInCents / 100);
+type Field = 'startDate' | 'endDate' | 'roomCount';
+
+const FIELDS: Field[] = ['startDate', 'endDate', 'roomCount'];
+
+function validateStay(startDate: string, endDate: string, roomCount: number): Partial<Record<Field, string>> {
+  const errors: Partial<Record<Field, string>> = {};
+  if (!startDate) errors.startDate = 'Select a check-in date.';
+  else if (startDate < dateAfter(0)) errors.startDate = 'Check-in cannot be in the past.';
+  if (!endDate) errors.endDate = 'Select a check-out date.';
+  else if (startDate && endDate <= startDate) errors.endDate = 'Check-out must be after check-in.';
+  if (!Number.isInteger(roomCount) || roomCount < 1) errors.roomCount = 'Enter at least 1 room.';
+  return errors;
 }
 
 export default function BookingForm({ hotel, roomType, isSignedIn, initialStartDate, initialEndDate, initialRoomCount, initialAvailability }: BookingFormProps) {
@@ -48,8 +59,40 @@ export default function BookingForm({ hotel, roomType, isSignedIn, initialStartD
   const isPaying = pending === 'paying';
   const isCanceling = pending === 'canceling';
 
+  const id = useId();
+  const [touched, setTouched] = useState<Partial<Record<Field, boolean>>>({});
+  const [summaryAttempt, setSummaryAttempt] = useState(0);
+  const allErrors = validateStay(startDate, endDate, roomCount);
+  const fieldId = (field: Field) => `${id}-${field}`;
+  const fieldError = (field: Field) => (touched[field] ? allErrors[field] : undefined);
+  const summaryErrors = FIELDS.flatMap((field) => {
+    const message = fieldError(field);
+    return message ? [{ fieldId: fieldId(field), message }] : [];
+  });
+  const fieldRole = summaryAttempt > 0 && summaryErrors.length > 0 ? undefined : 'alert';
+
+  function fieldProps(field: Field) {
+    const invalid = Boolean(fieldError(field));
+    return {
+      id: fieldId(field),
+      'aria-invalid': invalid || undefined,
+      'aria-describedby': invalid ? `${fieldId(field)}-error` : undefined,
+      onBlur: () => setTouched((current) => ({ ...current, [field]: true })),
+    };
+  }
+
+  function errorText(field: Field) {
+    const message = fieldError(field);
+    return message && <span className="field-error" id={`${fieldId(field)}-error`} role={fieldRole}>{message}</span>;
+  }
+
   async function checkAvailability(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    setTouched({ startDate: true, endDate: true, roomCount: true });
+    const invalid = FIELDS.filter((field) => allErrors[field]);
+    if (invalid.length > 1) { setSummaryAttempt((n) => n + 1); return; }
+    setSummaryAttempt(0);
+    if (invalid.length === 1) { document.getElementById(fieldId(invalid[0]))?.focus(); return; }
     dispatch({ type: 'request', pending: 'checking' });
 
     try {
@@ -123,18 +166,22 @@ export default function BookingForm({ hotel, roomType, isSignedIn, initialStartD
     <section className="booking-panel booking-panel--flow" aria-labelledby="booking-title">
       <p className="eyebrow">Check and reserve</p>
       <h2 id="booking-title">Make this room yours.</h2>
-      <form className="booking-form" onSubmit={checkAvailability}>
+      <form className="booking-form" onSubmit={checkAvailability} noValidate>
+        {summaryAttempt > 0 && <ErrorSummary errors={summaryErrors} attempt={summaryAttempt} />}
         <label>
           Check-in
-          <input type="date" value={startDate} min={dateAfter(0)} onChange={(event) => editStay({ startDate: event.target.value })} required />
+          <input {...fieldProps('startDate')} type="date" value={startDate} min={dateAfter(0)} onChange={(event) => editStay({ startDate: event.target.value })} required />
+          {errorText('startDate')}
         </label>
         <label>
           Check-out
-          <input type="date" value={endDate} min={startDate} onChange={(event) => editStay({ endDate: event.target.value })} required />
+          <input {...fieldProps('endDate')} type="date" value={endDate} min={startDate} onChange={(event) => editStay({ endDate: event.target.value })} required />
+          {errorText('endDate')}
         </label>
         <label>
           Rooms
-          <input type="number" min="1" value={roomCount} onChange={(event) => editStay({ roomCount: Number(event.target.value) })} required />
+          <input {...fieldProps('roomCount')} type="number" min="1" value={roomCount} onChange={(event) => editStay({ roomCount: Number(event.target.value) })} required />
+          {errorText('roomCount')}
         </label>
         <button type="submit" disabled={isChecking || isBooking}>{isChecking ? 'Checking availability...' : availability ? 'Re-check availability' : 'Check availability'}</button>
       </form>
@@ -142,12 +189,24 @@ export default function BookingForm({ hotel, roomType, isSignedIn, initialStartD
         <div className="booking-confirmation">
           <div>
             <span className="booking-confirmation__label">Available for your stay</span>
+            <span className="booking-confirmation__dates">{formatStayRange(startDate, endDate)}</span>
             <strong>{formatPrice(availability.totalPrice)}</strong>
             <span>{hotel.name} · {roomType.name}</span>
-            <span>{startDate} → {endDate} · {availability.nights} night{availability.nights === 1 ? '' : 's'} · {roomCount} room{roomCount === 1 ? '' : 's'}</span>
+            <span>{availability.nights} night{availability.nights === 1 ? '' : 's'} · {roomCount} room{roomCount === 1 ? '' : 's'}</span>
           </div>
           {isSignedIn ? <button type="button" onClick={createReservation} disabled={isBooking}>{isBooking ? 'Booking...' : 'Book this stay'}</button> : <button className="button-link" type="button" onClick={() => dispatch({ type: 'setAuthOpen', open: true })}>Sign in to book <span aria-hidden="true">-&gt;</span></button>}
         </div>
+      )}
+      {availability?.canBook && !reservation && availability.days.length > 0 && (
+        <details className="nightly-rates">
+          <summary>Nightly rates, per room</summary>
+          <table>
+            <thead><tr><th scope="col">Night</th><th scope="col">Rate per room</th></tr></thead>
+            <tbody>
+              {availability.days.map((day) => <tr key={day.date}><th scope="row">{formatStayDate(day.date)}</th><td>{formatPrice(day.price)}</td></tr>)}
+            </tbody>
+          </table>
+        </details>
       )}
       {reservation && (
         <div className={`booking-status booking-status--${reservation.status}`} role={reservation.status === 'rejected' ? 'alert' : 'status'}>

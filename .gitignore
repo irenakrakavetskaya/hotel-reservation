@@ -35,3 +35,4 @@ docs/plan-hotelReservationSystem.prompt.md
 docs/plan-publicUserRegistration.prompt.md
 
 coding-agent/agent
+backend/.env

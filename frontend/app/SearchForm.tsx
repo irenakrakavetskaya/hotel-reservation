@@ -2,12 +2,16 @@
 
 import { useId, useMemo, useState, useSyncExternalStore } from 'react';
 import { useRouter } from 'next/navigation';
+import ErrorSummary from '../components/ErrorSummary';
 
 export type HotelOption = { id: number; name: string; city: string };
 
 type SearchFormProps = { hotels: HotelOption[] };
 
-type FieldErrors = { destination?: string; checkIn?: string; checkOut?: string };
+type Field = 'destination' | 'checkIn' | 'checkOut';
+type FieldErrors = Partial<Record<Field, string>>;
+
+const FIELDS: Field[] = ['destination', 'checkIn', 'checkOut'];
 
 const MAX_SUGGESTIONS = 6;
 
@@ -36,7 +40,8 @@ export default function SearchForm({ hotels }: SearchFormProps) {
   // Server snapshot is '' so markup matches during hydration; the client then reads the user's local date.
   const today = useSyncExternalStore(subscribeNever, clientToday, serverToday);
   const checkIn = checkInInput ?? today;
-  const [errors, setErrors] = useState<FieldErrors>({});
+  const [touched, setTouched] = useState<Partial<Record<Field, boolean>>>({});
+  const [summaryAttempt, setSummaryAttempt] = useState(0);
   const [isOpen, setIsOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
 
@@ -54,7 +59,17 @@ export default function SearchForm({ hotels }: SearchFormProps) {
     return matches.slice(0, MAX_SUGGESTIONS);
   }, [destination, hotels]);
 
-  const hasErrors = Boolean(errors.destination || errors.checkIn || errors.checkOut);
+  const allErrors = validate();
+  const errors: FieldErrors = {};
+  for (const field of FIELDS) if (touched[field]) errors[field] = allErrors[field];
+  const fieldId = (field: Field) => `${listboxId}-${field}`;
+  const summaryErrors = FIELDS.flatMap((field) => {
+    const message = errors[field];
+    return message ? [{ fieldId: fieldId(field), message }] : [];
+  });
+  const hasErrors = summaryErrors.length > 0;
+  const fieldRole = summaryAttempt > 0 && hasErrors ? undefined : 'alert';
+  const touch = (field: Field) => setTouched((current) => ({ ...current, [field]: true }));
   const showList = isOpen && suggestions.length > 0;
 
   function selectSuggestion(hotel: HotelOption) {
@@ -62,7 +77,6 @@ export default function SearchForm({ hotels }: SearchFormProps) {
     setSelectedHotel(hotel);
     setIsOpen(false);
     setActiveIndex(-1);
-    setErrors((current) => ({ ...current, destination: undefined }));
   }
 
   function onDestinationKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
@@ -97,9 +111,11 @@ export default function SearchForm({ hotels }: SearchFormProps) {
 
   function onSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const nextErrors = validate();
-    setErrors(nextErrors);
-    if (Object.keys(nextErrors).length > 0) return;
+    setTouched({ destination: true, checkIn: true, checkOut: true });
+    const invalid = FIELDS.filter((field) => allErrors[field]);
+    if (invalid.length > 1) { setSummaryAttempt((n) => n + 1); return; }
+    setSummaryAttempt(0);
+    if (invalid.length === 1) { document.getElementById(fieldId(invalid[0]))?.focus(); return; }
 
     const query = new URLSearchParams({ checkIn, checkOut });
     const hotel = selectedHotel ?? findHotel(hotels, destination);
@@ -115,9 +131,11 @@ export default function SearchForm({ hotels }: SearchFormProps) {
 
   return (
     <form className={hasErrors ? 'search-panel search-panel--has-errors' : 'search-panel'} onSubmit={onSubmit} noValidate>
+      {summaryAttempt > 0 && <ErrorSummary errors={summaryErrors} attempt={summaryAttempt} />}
       <label className="search-field">
         Destination
         <input
+          id={fieldId('destination')}
           name="destination"
           placeholder="City or hotel"
           autoComplete="off"
@@ -136,7 +154,7 @@ export default function SearchForm({ hotels }: SearchFormProps) {
             setActiveIndex(-1);
           }}
           onFocus={() => setIsOpen(true)}
-          onBlur={() => setIsOpen(false)}
+          onBlur={() => { setIsOpen(false); touch('destination'); }}
           onKeyDown={onDestinationKeyDown}
         />
         {showList && (
@@ -160,31 +178,37 @@ export default function SearchForm({ hotels }: SearchFormProps) {
             ))}
           </ul>
         )}
-        {errors.destination && <span className="field-error" id={`${listboxId}-destination-error`} role="alert">{errors.destination}</span>}
+        {errors.destination && <span className="field-error" id={`${listboxId}-destination-error`} role={fieldRole}>{errors.destination}</span>}
       </label>
       <label>
         Check-in
         <input
+          id={fieldId('checkIn')}
           name="checkIn"
           type="date"
           min={today || undefined}
           value={checkIn}
           aria-invalid={errors.checkIn ? true : undefined}
+          aria-describedby={errors.checkIn ? `${fieldId('checkIn')}-error` : undefined}
           onChange={(event) => setCheckIn(event.target.value)}
+          onBlur={() => touch('checkIn')}
         />
-        {errors.checkIn && <span className="field-error" role="alert">{errors.checkIn}</span>}
+        {errors.checkIn && <span className="field-error" id={`${fieldId('checkIn')}-error`} role={fieldRole}>{errors.checkIn}</span>}
       </label>
       <label>
         Check-out
         <input
+          id={fieldId('checkOut')}
           name="checkOut"
           type="date"
           min={checkIn || today || undefined}
           value={checkOut}
           aria-invalid={errors.checkOut ? true : undefined}
+          aria-describedby={errors.checkOut ? `${fieldId('checkOut')}-error` : undefined}
           onChange={(event) => setCheckOut(event.target.value)}
+          onBlur={() => touch('checkOut')}
         />
-        {errors.checkOut && <span className="field-error" role="alert">{errors.checkOut}</span>}
+        {errors.checkOut && <span className="field-error" id={`${fieldId('checkOut')}-error`} role={fieldRole}>{errors.checkOut}</span>}
       </label>
       <button type="submit">Search stays <span aria-hidden="true">-&gt;</span></button>
     </form>

@@ -45,12 +45,12 @@ describe('RegisterForm', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('focuses the first invalid field on an empty submit', async () => {
+  it('focuses the error summary on an empty submit', async () => {
     render(<RegisterForm />);
     await userEvent.click(screen.getByRole('button', { name: 'Create account' }));
-    expect(screen.getByLabelText(/^Email/i)).toHaveFocus();
-    expect(screen.getByText('Choose a password.')).toBeInTheDocument();
-    expect(screen.getByText('Repeat your password.')).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveFocus();
+    expect(screen.getByRole('link', { name: 'Choose a password.' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Repeat your password.' })).toBeInTheDocument();
   });
 
   it('toggles both password fields together', async () => {

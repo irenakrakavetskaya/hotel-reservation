@@ -2,6 +2,7 @@
 
 import { useRouter } from 'next/navigation';
 import { useId, useRef, useState } from 'react';
+import ErrorSummary from '../../components/ErrorSummary';
 import PasswordToggle from '../../components/PasswordToggle';
 import { hardNavigate } from '../../lib/navigation';
 import { parseApiError, validateConfirmation, validateEmail, validateNewPassword, type FieldErrors } from '../../lib/auth-validation';
@@ -24,6 +25,7 @@ export default function RegisterForm({ onSuccess, onEmailTaken }: RegisterFormPr
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [emailTaken, setEmailTaken] = useState(false);
+  const [summaryAttempt, setSummaryAttempt] = useState(0);
 
   const clientErrors: FieldErrors = {
     email: validateEmail(email),
@@ -43,7 +45,10 @@ export default function RegisterForm({ onSuccess, onEmailTaken }: RegisterFormPr
     setServerErrors({});
     setEmailTaken(false);
     setTouched({ email: true, password: true, passwordConfirmation: true });
-    const firstInvalid = fields.find((field) => clientErrors[field]);
+    const invalid = fields.filter((field) => clientErrors[field]);
+    if (invalid.length > 1) { setSummaryAttempt((n) => n + 1); return; }
+    setSummaryAttempt(0);
+    const [firstInvalid] = invalid;
     if (firstInvalid) { ({ email: emailRef, password: passwordRef, passwordConfirmation: confirmRef })[firstInvalid].current?.focus(); return; }
     setIsSubmitting(true);
 
@@ -78,24 +83,31 @@ export default function RegisterForm({ onSuccess, onEmailTaken }: RegisterFormPr
   const confirmError = visible('passwordConfirmation');
   const type = showPassword ? 'text' : 'password';
 
+  const summaryErrors = fields.flatMap((field) => {
+    const message = touched[field] ? clientErrors[field] : undefined;
+    return message ? [{ fieldId: `${id}-${field}-input`, message }] : [];
+  });
+  const fieldRole = summaryAttempt > 0 && summaryErrors.length > 0 ? undefined : 'alert';
+
   return (
     <form className="auth-form" onSubmit={submit} noValidate>
+      {summaryAttempt > 0 && <ErrorSummary errors={summaryErrors} attempt={summaryAttempt} />}
       <label>Email
-        <input ref={emailRef} type="email" value={email} onChange={(event) => { setEmail(event.target.value); setServerErrors((s) => ({ ...s, email: undefined })); }} onBlur={() => touch('email')} autoComplete="email" aria-invalid={emailError ? true : undefined} aria-describedby={emailError ? `${id}-email` : undefined} />
-        {emailError && <span className="field-error" id={`${id}-email`} role="alert">{emailError}</span>}
+        <input id={`${id}-email-input`} ref={emailRef} type="email" value={email} onChange={(event) => { setEmail(event.target.value); setServerErrors((s) => ({ ...s, email: undefined })); }} onBlur={() => touch('email')} autoComplete="email" aria-invalid={emailError ? true : undefined} aria-describedby={emailError ? `${id}-email` : undefined} />
+        {emailError && <span className="field-error" id={`${id}-email`} role={fieldRole}>{emailError}</span>}
       </label>
       <label>Password
         <span className="password-field">
-          <input ref={passwordRef} type={type} value={password} onChange={(event) => setPassword(event.target.value)} onBlur={() => touch('password')} autoComplete="new-password" aria-invalid={passwordError ? true : undefined} aria-describedby={`${id}-password`} />
+          <input id={`${id}-password-input`} ref={passwordRef} type={type} value={password} onChange={(event) => setPassword(event.target.value)} onBlur={() => touch('password')} autoComplete="new-password" aria-invalid={passwordError ? true : undefined} aria-describedby={`${id}-password`} />
           <PasswordToggle visible={showPassword} onToggle={() => setShowPassword((v) => !v)} />
         </span>
         {passwordError
-          ? <span className="field-error" id={`${id}-password`} role="alert">{passwordError}</span>
+          ? <span className="field-error" id={`${id}-password`} role={fieldRole}>{passwordError}</span>
           : <span className="field-hint" id={`${id}-password`}>At least 8 characters.</span>}
       </label>
       <label>Confirm password
-        <input ref={confirmRef} type={type} value={passwordConfirmation} onChange={(event) => setPasswordConfirmation(event.target.value)} onBlur={() => touch('passwordConfirmation')} autoComplete="new-password" aria-invalid={confirmError ? true : undefined} aria-describedby={confirmError ? `${id}-confirm` : undefined} />
-        {confirmError && <span className="field-error" id={`${id}-confirm`} role="alert">{confirmError}</span>}
+        <input id={`${id}-passwordConfirmation-input`} ref={confirmRef} type={type} value={passwordConfirmation} onChange={(event) => setPasswordConfirmation(event.target.value)} onBlur={() => touch('passwordConfirmation')} autoComplete="new-password" aria-invalid={confirmError ? true : undefined} aria-describedby={confirmError ? `${id}-confirm` : undefined} />
+        {confirmError && <span className="field-error" id={`${id}-confirm`} role={fieldRole}>{confirmError}</span>}
       </label>
       <button type="submit" disabled={isSubmitting}>{isSubmitting ? 'Creating account...' : 'Create account'}</button>
       {error && <p className="booking-error" role="alert">{error}</p>}

@@ -229,6 +229,8 @@ described in [docs/architecture.md](architecture.md) and
   currently used. Keep the booking action disabled while a request is in
   flight; this is a UX safeguard, while the idempotency key and database
   constraint provide correctness.
+- Visual design, date/rate hierarchy and customer form validation follow
+  [the design system](../design-system/hotel-reserve/MASTER.md).
 - The optional hotel assistant is available at `/assistant` to signed-in
   users when `ASSISTANT_ENABLED=1`. Browser mutations use the same-origin
   customer API proxy; the Copilot token remains in the Go service.

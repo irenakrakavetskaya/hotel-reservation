@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { ApiError, type RoomType } from '../../../lib/api';
+import { formatPrice } from '../../../lib/format';
 import { getHotel, getRoomTypes } from '../../../lib/server-api';
 
 export const dynamic = 'force-dynamic';
@@ -12,10 +13,6 @@ type HotelPageProps = {
 
 const datePattern = /^\d{4}-\d{2}-\d{2}$/;
 
-function formatPrice(priceInCents: number): string {
-  return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(priceInCents / 100);
-}
-
 function RoomTypeCard({ hotelId, roomType, stayQuery }: { hotelId: number; roomType: RoomType; stayQuery: string }) {
   return (
     <article className="room-card">
@@ -25,7 +22,7 @@ function RoomTypeCard({ hotelId, roomType, stayQuery }: { hotelId: number; roomT
         <p>{roomType.description ?? 'A comfortable room type for an easy stay.'}</p>
       </div>
       <div className="room-card__footer">
-        <strong>{formatPrice(roomType.basePrice)} <span>/ night</span></strong>
+        <strong>{formatPrice(roomType.basePrice)} <span>base rate / night</span></strong>
         <Link href={`/hotels/${hotelId}/room-types/${roomType.id}${stayQuery}`}>Explore room <span aria-hidden="true">-&gt;</span></Link>
       </div>
     </article>

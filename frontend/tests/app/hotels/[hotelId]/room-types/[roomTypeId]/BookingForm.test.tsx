@@ -1,4 +1,5 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
+import { formatStayDate, formatStayRange } from '../../../../../../lib/format';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, type Availability, type Hotel, type Reservation, type RoomType } from '../../../../../../lib/api';
@@ -15,7 +16,7 @@ vi.mock('../../../../../../lib/api', async (importOriginal) => ({
 
 const hotel = { id: 3, name: 'Northline House' } as Hotel;
 const roomType = { id: 2, name: 'Deluxe King', maxOccupancy: 4 } as RoomType;
-const available = { canBook: true, nights: 3, totalPrice: 48195, minAvailableRooms: 6 } as Availability;
+const available = { canBook: true, nights: 3, totalPrice: 48195, minAvailableRooms: 6, days: [] } as unknown as Availability;
 
 function dateAfter(days: number): string {
   const date = new Date();
@@ -51,7 +52,34 @@ describe('BookingForm', () => {
     expect(book()).toBeEnabled();
     expect(screen.getByText('$481.95')).toBeInTheDocument();
     expect(screen.getByText(/Northline House · Deluxe King/)).toBeInTheDocument();
-    expect(screen.getByText(new RegExp(`${startDate} → ${endDate} · 3 nights · 1 room$`))).toBeInTheDocument();
+    expect(screen.getByText(formatStayRange(startDate, endDate))).toBeInTheDocument();
+    expect(screen.getByText('3 nights · 1 room')).toBeInTheDocument();
+  });
+
+  it('lists the per-room nightly rates behind the total', () => {
+    renderForm({ initialAvailability: { ...available, days: [{ date: startDate, price: 16065 }] } as Availability });
+    const table = screen.getByRole('table', { hidden: true });
+    expect(within(table).getByRole('row', { name: `${formatStayDate(startDate)} $160.65`, hidden: true })).toBeInTheDocument();
+  });
+
+  it('summarises several invalid fields, focuses the summary and does not check availability', async () => {
+    renderForm({ initialAvailability: null });
+    await userEvent.clear(screen.getByLabelText(/Check-in/));
+    await userEvent.clear(screen.getByLabelText(/Check-out/));
+    await userEvent.click(screen.getByRole('button', { name: 'Check availability' }));
+
+    const summary = screen.getByRole('alert');
+    expect(summary).toHaveFocus();
+    await userEvent.click(within(summary).getByRole('link', { name: 'Select a check-out date.' }));
+    expect(screen.getByLabelText(/Check-out/)).toHaveFocus();
+    expect(api.availability).not.toHaveBeenCalled();
+
+    // Fixing everything removes the summary; a new error while typing must not steal focus.
+    await userEvent.type(screen.getByLabelText(/Check-in/), startDate);
+    await userEvent.type(screen.getByLabelText(/Check-out/), endDate);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    await userEvent.clear(screen.getByLabelText(/Check-out/));
+    expect(screen.getByLabelText(/Check-out/)).toHaveFocus();
   });
 
   it('allows today as the earliest check-in', () => {

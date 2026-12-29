@@ -19,12 +19,13 @@ beforeEach(() => {
 });
 
 describe('LoginForm', () => {
-  it('shows field errors, focuses the first invalid field and does not call the API', async () => {
+  it('summarises several field errors, focuses the summary and does not call the API', async () => {
     const fetchMock = respond(200, {});
     render(<LoginForm />);
     await userEvent.click(screen.getByRole('button', { name: 'Sign in' }));
 
-    expect(screen.getByText('Enter your email address.')).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveFocus();
+    await userEvent.click(screen.getByRole('link', { name: 'Enter your email address.' }));
     expect(screen.getByLabelText(/^Email/i)).toHaveFocus();
     expect(screen.getByLabelText(/^Email/i)).toHaveAttribute('aria-invalid', 'true');
     expect(fetchMock).not.toHaveBeenCalled();
