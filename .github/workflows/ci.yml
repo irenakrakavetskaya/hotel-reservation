@@ -178,7 +178,12 @@ jobs:
           go-version-file: assistant/go.mod
           cache-dependency-path: assistant/go.sum
       - run: cd cmd/assistant && go tool bundler
-      - run: test -z "$(gofmt -l cmd internal)"
+      - run: |
+          files=$(git ls-files -z -- '*.go' | xargs -0 -r gofmt -l)
+          if [ -n "$files" ]; then
+            printf '%s\n' "$files"
+            exit 1
+          fi
       - run: go build ./...
       - run: go vet ./...
       - run: go test -race ./...
