@@ -35,6 +35,16 @@ done
 
 compose() { docker compose -f docker/docker-compose.yml "$@"; }
 
+# A leftover FORWARD DROP policy in the legacy tables blocks traffic on Compose (br-*) networks.
+allow_forward() {
+    sudo -n iptables-legacy -C FORWARD "$@" 2> /dev/null || sudo -n iptables-legacy -I FORWARD "$@"
+}
+if command -v iptables-legacy > /dev/null \
+    && sudo -n iptables-legacy -S FORWARD 2> /dev/null | grep -qx -- '-P FORWARD DROP'; then
+    allow_forward -i br+ -j ACCEPT
+    allow_forward -o br+ -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+fi
+
 compose build
 compose up -d
 compose restart nginx

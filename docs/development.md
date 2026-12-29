@@ -51,6 +51,8 @@ Existing running services are not stopped while migrations run. Migrations must 
 
 ## GitHub Codespaces
 
+If containers time out connecting to each other (`migrate` exits 7, Redis "Operation timed out", nginx 504), a leftover `FORWARD DROP` policy in `iptables-legacy` is probably blocking Compose networks. Run `bash .devcontainer/start.sh`, which adds the missing accept rules. The rules do not survive a restart; the script reapplies them on each start.
+
 [`.devcontainer/`](../.devcontainer/devcontainer.json) runs the Compose stack as a private development demo. It is not production hosting: it runs `APP_ENV=dev` with debugging enabled, so keep port 8090 **private**.
 
 Add these under **Settings → Secrets and variables → Codespaces** before creating the codespace. Codespaces has secrets only, no variables. Generate random values with `openssl rand -hex 32`.
